@@ -424,8 +424,12 @@ teams at all:
   | **Drifting Isles** | Little islands adrift at all heights over a bottomless drop |
   | **The Old Ruins** | Broken stone floors floating on what's left of their columns, two storeys of them, over grass and rubble (walk under the columns) |
 
-- **Turns.** The teams take turns, each team's heroes in rotation. On your turn your phone buzzes and its
-  controls light up; everyone else watches. You have 20 seconds (25 on easy, 15 on hard).
+- **Turns.** The teams take turns, and on a team's turn **the whole team aims at once**: every phone on it
+  buzzes and its controls light up, while the other team watches. Each hero walks, jumps and aims, then holds
+  **FIRE** and lets go to **lock in** their shot (READY! shows over their hero, and the phones count who's
+  ready). Once everyone on the team is ready, **they all fire together**. If time runs out first, whoever
+  locked in still fires. A team has 25 seconds (30 on easy, 20 on hard); a hero whose phone has dropped out
+  isn't waited for. In **free for all** it's one hero at a time, 20 seconds each (25 on easy, 15 on hard).
   - **Walk:** ◀ ▶ walk a little (the blue bar) and turn you around. You can climb small steps but not walls,
     and you can walk off a ledge.
   - **Jump:** **JUMP** leaps forward the way you face: out of a crater, up onto a ledge, or over a gap. Each
@@ -434,8 +438,9 @@ teams at all:
   - **Aim:** ▲ ▼ set the angle, from a little below level to straight up.
   - **Zoom:** pinch the battlefield on your phone, or tap **+** and **−** (the mouse wheel works too), to zoom
     in close or out to see the whole field and find your target. It stays as you left it.
-  - **Fire:** hold **FIRE** to charge the power (about 2 seconds to full), and let go to shoot. A white mark on
-    the power bar shows your last shot's power.
+  - **Fire:** hold **FIRE** to charge the power (about 2 seconds to full), and let go to lock in your shot
+    (free for all: to shoot). A white mark on the power bar shows your last shot's power. Once you've locked
+    in, you can't change it.
   - **Pick a shot:** **SHOT 1**, **SHOT 2**, or **SPECIAL** when it's charged.
   - **Keyboard:** the arrow keys walk and aim, J jumps, Space charges and fires, 1, 2 and 3 pick the shot,
     H heals and X doubles. Enter opens the chat and Escape closes it.
@@ -477,7 +482,8 @@ teams at all:
   down to where it will land, so the hero under it can move. A ghost bomb's hits and KOs score for the ghost,
   and the **Poltergeist** award goes to the most ghost damage.
 - **Winning.** The battle goes on until a team is wiped out (or both are, a draw); free for all, until one hero
-  is left. To make sure it ends, **sudden death** starts at turn 30 in a full game (16 in one round): the
+  is left. To make sure it ends, **sudden death** starts at turn 10 in a full game (6 in one round; free for
+  all: turn 30, or 16): the
   battlefield floods (with lava on Red Canyon and Crater Field). The water fills the lowest dip, then rises a
   little every turn: a hero with their feet in it takes 15 damage a turn, and one under it drowns, so get to
   high ground. Shots also hit 10% harder every turn (up to four times as hard). **SKIP** ends the battle at
@@ -551,6 +557,24 @@ teams at all:
 | Pirate | **Cannonball:** heavy, with a wide blast | **Grapeshot:** four small shots at once, spread wide | **Cannon Barrage:** three cannonballs, one after another |
 | Bard | **Power Chord:** bounces once, blowing up both times | **Drumroll:** lands and rolls along the ground before it blows | **Encore:** bounces three times |
 | Valkyrie | **Storm Spear:** lightning also strikes anyone just beside where it lands | **Thunder Strike:** drills into the ground, then lightning strikes beside it | **Thunderclap:** lightning strikes everyone near where it lands |
+
+## Castle
+
+Artillery, with a castle to build first. Pick **CASTLE** in the host lobby (it needs at least 2 heroes).
+Players split into Red Dragons and Blue Griffins, as in an artillery team battle.
+
+- **Build.** The battle starts with 45 seconds of building, everyone at once. Every hero has **16 blocks**.
+  On your phone, tap the battlefield where you want one, or move the marker with ◀ ▶ and tap **PLACE**
+  (keyboard: arrow keys and Space): the block drops straight down onto whatever's under it (the ground, or
+  another block), so blocks stack up into walls and towers. You can only build on your own side (the two
+  dotted lines mark it), not on a hero, and not too high. **UNDO** takes your last block back (unless another
+  one's sitting on it). Tap **DONE** when you're finished (**BUILD MORE** if you change your mind). Building
+  ends when everyone's done, or the time's up.
+- Red's blocks are red brick and Blue's are blue. They're tougher than the ground: a blast digs into them
+  only about half as deep, so a wall soaks up shots, though enough of them will break through.
+- **Then the battle**, exactly like an artillery team battle: the teams take turns, each team aiming at once
+  and firing together, with ghosts, power-ups, sudden death and the rest. Castles are built on the team
+  battlefields with ground all the way across (no bottomless drops).
 
 ## PC, tablet and phone
 

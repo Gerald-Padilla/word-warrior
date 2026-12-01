@@ -466,7 +466,7 @@ function createRoom(solo = false, daily = false) {
     iceUntil: 0, // special words: everything falls slower until then
     summary: null, // finished: { stats, awards }
     chat: [], // lobby chat: { id, by, name, color, text, at }, oldest first
-    mode: 'ffa', // or 'teams', 'royale', 'draw', 'brawl' (duel), 'artillery'
+    mode: 'ffa', // or 'teams', 'royale', 'draw', 'brawl' (duel), 'artillery', 'castle'
     hostToken: token(),
     hostSocketId: null,
     players: new Map(),
@@ -505,10 +505,15 @@ function roundsFor(room) {
       key: 'draw', name: `ROUND ${i + 1}`, title: 'Draw Battle', monster: 'slime', duration: 0, multiplier: 1, time: DRAW_TIME[o.level] || DRAW_TIME.normal,
     }));
   }
-  // Artillery: one battle, turn after turn, until a team is wiped out or the turns run out.
-  if (room.mode === 'artillery') {
-    return [{ key: 'artillery', name: 'ARTILLERY', title: 'Artillery', monster: 'bat', multiplier: 1, duration: 0, level: o.level,
-      turns: ARTY_RULES.TURNS[o.length] || ARTY_RULES.TURNS.full, time: (ARTY_RULES.LEVELS[o.level] || ARTY_RULES.LEVELS.normal).turnMs }];
+  // Artillery (and Castle: artillery after building): one battle, turn after turn, until a team is wiped out
+  // or the turns run out. A team battle's turns are the whole team at once.
+  if (isArty(room)) {
+    const team = !artyFfaOn(room);
+    const castle = room.mode === 'castle';
+    const turns = team ? ARTY_RULES.TOGETHER.turns : ARTY_RULES.TURNS;
+    return [{ key: 'artillery', name: castle ? 'CASTLE' : 'ARTILLERY', title: castle ? 'Castle' : 'Artillery', monster: 'bat', multiplier: 1, duration: 0,
+      level: o.level, castle, turns: turns[o.length] || turns.full,
+      time: (ARTY_RULES.LEVELS[o.level] || ARTY_RULES.LEVELS.normal).turnMs + (team ? ARTY_RULES.TOGETHER.ms : 0) }];
   }
   // Duel: one timed fight in the arena (4 minutes, or 2 for one round).
   if (room.mode === 'brawl') {
@@ -676,7 +681,7 @@ function startGame(room) {
   room.draw = null;
   room.brawl = null;
   room.arty = null;
-  if (room.mode === 'artillery' && !room.options.artyFfa) balanceTeams(room, false);
+  if (isArty(room) && !artyFfaOn(room)) balanceTeams(room, false);
   // Duel: the arena is picked now, so the countdown can show it.
   room.brawlLayout = room.mode === 'brawl' ? Math.floor(Math.random() * BRAWL_RULES.LAYOUTS.length) : null;
   if (room.mode === 'teams') {
@@ -707,7 +712,7 @@ function beginPlaying(room) {
   room.hits = [[], []]; // team battle: damage each team took this round, latest last
   room.stream = newStream(Date.now() + 200);
   // A draw battle has no falling words (and its rounds have no word pool of their own).
-  room.stream.pool = ['draw', 'brawl', 'artillery'].includes(room.mode) ? [] : poolFor(room, cfg);
+  room.stream.pool = ['draw', 'brawl', 'artillery', 'castle'].includes(room.mode) ? [] : poolFor(room, cfg);
   if (room.daily) {
     // Same words, places and timings for everyone today: a fixed word order and a fresh seed each round.
     const seed = hashStr(`${room.daily}:${room.round}`);
@@ -729,11 +734,11 @@ function beginPlaying(room) {
   if (room.mode === 'royale') beginRoyale(room, Date.now());
   else if (room.mode === 'draw') beginDraw(room, Date.now());
   else if (room.mode === 'brawl') beginBrawl(room, Date.now(), cfg);
-  else if (room.mode === 'artillery') beginArty(room, Date.now());
+  else if (isArty(room)) beginArty(room, Date.now());
   else setPhase(room, 'playing', cfg.duration, () => endRound(room));
   clearInterval(room.ticker);
   // A duel steps every BRAWL_RULES.TICK_MS; checking twice as often keeps its snapshots evenly spaced.
-  room.ticker = setInterval(() => tick(room), room.mode === 'brawl' ? BRAWL_RULES.TICK_MS / 2 : room.mode === 'artillery' ? ARTY_TICK_MS : 100);
+  room.ticker = setInterval(() => tick(room), room.mode === 'brawl' ? BRAWL_RULES.TICK_MS / 2 : isArty(room) ? ARTY_TICK_MS : 100);
 }
 
 function endRound(room) {
@@ -799,7 +804,7 @@ function summarize(room) {
     return { stats, awards };
   }
   // Artillery: KOs, damage, the biggest hit and the longest one.
-  if (room.mode === 'artillery') {
+  if (isArty(room)) {
     for (const p of list) stats[p.id] = { wpm: 0, acc: 0, best: 0, words: p.kills, kos: p.kills, deaths: p.deaths || 0, dmg: p.stats.dealt || 0, hit: p.stats.bestHit || 0, far: p.stats.far || 0 };
     if (room.options.awards) {
       give('kos', 'KO KING', 'Most heroes knocked out', (p) => p.kills, (v) => `${v} KO${v === 1 ? '' : 's'}`, 1, 0);
@@ -910,7 +915,7 @@ function tick(room) {
     brawlTick(room, now);
     return;
   }
-  if (room.mode === 'artillery') {
+  if (isArty(room)) {
     artyTick(room, now);
     return;
   }
@@ -1103,7 +1108,7 @@ function boost(room, player, w) {
 function sendCharge(room, player) {
   if (!player.socketId) return;
   io.to(player.socketId).emit('skill:charge', {
-    on: room.options.skills && !['draw', 'brawl', 'artillery'].includes(room.mode), charge: player.charge, max: SKILL_WORDS, boost: player.empower ? player.empower.left : 0,
+    on: room.options.skills && !['draw', 'brawl', 'artillery', 'castle'].includes(room.mode), charge: player.charge, max: SKILL_WORDS, boost: player.empower ? player.empower.left : 0,
   });
 }
 
@@ -1684,11 +1689,22 @@ const ARTY_PASS_MS = 1200; // a turn that ran out of time (or whose hero left), 
 const ARTY_AWAY_MS = 3000; // a hero whose phone dropped out loses the turn after this long
 const ARTY_POS_MS = 60; // how often the active hero's aim and position go out
 
+// Artillery and Castle (artillery with a building phase first) are one battle; free for all is artillery's.
+function isArty(room) {
+  return room.mode === 'artillery' || room.mode === 'castle';
+}
+function artyFfaOn(room) {
+  return room.mode === 'artillery' && Boolean(room.options.artyFfa);
+}
+
 function beginArty(room, now) {
   const o = room.options;
-  room.arty = ARTY.createArty({ players: [...room.players.values()], length: o.length, level: o.level, specials: o.skills, ffa: o.artyFfa });
-  room.arty.endsAt = now + ARTY_FIRST_MS;
-  room.artyWalk = null;
+  const castle = room.mode === 'castle';
+  room.arty = ARTY.createArty({ players: [...room.players.values()], length: o.length, level: o.level, specials: o.skills, ffa: artyFfaOn(room),
+    together: true, castle });
+  // A castle battle starts with building.
+  room.arty.endsAt = now + (castle ? ARTY_RULES.CASTLE.ms : ARTY_FIRST_MS);
+  room.artyWalk = new Map();
   room.artyLast = now;
   syncArty(room);
   setPhase(room, 'playing', 0, null);
@@ -1699,42 +1715,86 @@ function artyTick(room, now) {
   if (!G || room.state !== 'playing') return;
   const dt = Math.min(0.2, (now - room.artyLast) / 1000);
   room.artyLast = now;
-  // Jumped off the bottom, and now they're gone: out, and the turn's over.
+  // Castle: building, until the clock runs out or everyone's done.
+  if (G.phase === 'build') {
+    if (now >= G.endsAt || ARTY.built(G, (id) => artyHere(room, id, now))) {
+      G.phase = 'start';
+      G.endsAt = now + ARTY_FIRST_MS;
+      io.to(channel(room)).emit('arty:built', {});
+      broadcastState(room);
+    }
+    return;
+  }
+  // Jumped off the bottom, and now they're gone: out.
   if (ARTY.fallNow(G, now)) {
-    if (G.phase === 'aim') return artyPass(room, now, false);
     broadcastState(room);
+    if (G.phase === 'aim') artyCheck(room, now);
   }
   if (G.phase === 'start' && now >= G.endsAt) return artyNext(room, now);
   if (G.phase === 'aim') {
-    const w = room.artyWalk;
-    if (w && w.id === G.active && w.dir && now >= G.busyUntil) {
-      const r = ARTY.walk(G, w.id, w.dir, dt, now);
+    for (const [id, dir] of room.artyWalk) {
+      const H = G.heroes.get(id);
+      if (!dir || !H || now < H.busy) continue;
+      const r = ARTY.walk(G, id, dir, dt, now);
       // Through a portal, or off a trampoline: they stop walking there (holding the button again walks on).
       if (r && r.warp) {
         io.to(channel(room)).emit('arty:warp', r.warp);
-        room.artyWalk = null;
+        room.artyWalk.delete(id);
       }
       if (r && r.bounce) {
         io.to(channel(room)).emit('arty:jump', r.bounce);
-        room.artyWalk = null;
+        room.artyWalk.delete(id);
       }
       if (r === 'fell' || (r && r.fell)) {
-        // Walked off the edge (or out of a portal into the drop): a KO, and the turn's over.
-        io.to(channel(room)).emit('arty:fell', { id: w.id });
-        return artyPass(room, now, false);
+        // Walked off the edge (or out of a portal into the drop): a KO.
+        io.to(channel(room)).emit('arty:fell', { id });
+        room.artyWalk.delete(id);
+        broadcastState(room);
+        artyCheck(room, now);
+        if (G.phase !== 'aim') return;
+        continue;
       }
-      artyPos(room, now);
+      artyPos(room, now, id);
     }
-    const p = room.players.get(G.active);
-    if (now >= G.endsAt || !p || (!p.connected && now - G.turnAt > ARTY_AWAY_MS)) artyPass(room, now);
+    if (now >= G.endsAt) return artyPass(room, now);
+    artyCheck(room, now);
   } else if ((G.phase === 'fly' || G.phase === 'pass') && now >= G.endsAt) artyNext(room, now);
+}
+
+// Is this hero's player here: their phone connected (or only just dropped out, this turn)?
+function artyHere(room, id, now) {
+  const p = room.players.get(id);
+  return Boolean(p && (p.connected || now - (room.arty.turnAt || 0) < ARTY_AWAY_MS));
+}
+
+// Everyone whose turn it is (still standing, and here) has locked in their shot: they all fire. Nobody of
+// them left (they fell, or their phones dropped out): the turn passes.
+function artyCheck(room, now) {
+  const G = room.arty;
+  if (G.phase !== 'aim') return;
+  const here = (id) => artyHere(room, id, now);
+  const live = G.group.map((id) => G.heroes.get(id)).filter((H) => H && H.alive);
+  if (!live.some((H) => H.plan || here(H.id))) return artyPass(room, now, live.length > 0);
+  if (ARTY.ready(G, here)) artyFire(room, now);
+}
+
+// The locked-in shots fly, all together. false if nobody had locked one in.
+function artyFire(room, now) {
+  const shot = ARTY.volley(room.arty, now);
+  if (!shot) return false;
+  room.artyWalk = new Map();
+  io.to(channel(room)).emit('arty:shot', shot);
+  broadcastState(room);
+  return true;
 }
 
 // The turn's over without a shot: out of time, or the hero left (or fell). Ghost bombs waiting fall anyway.
 function artyPass(room, now, timeUp = true) {
   const G = room.arty;
-  if (timeUp && G.active) io.to(channel(room)).emit('arty:pass', { id: G.active });
-  room.artyWalk = null;
+  // Out of time: whoever had locked in their shot still fires.
+  if (artyFire(room, now)) return;
+  if (timeUp && G.active) io.to(channel(room)).emit('arty:pass', { id: G.active, team: G.together ? G.team : null });
+  room.artyWalk = new Map();
   const ghosts = ARTY.ghostVolley(G, now);
   if (ghosts) io.to(channel(room)).emit('arty:shot', ghosts);
   else {
@@ -1756,7 +1816,7 @@ function artyNext(room, now) {
   const H = ARTY.startTurn(G, now);
   if (!H) return artyOver(room, -1);
   G.turnAt = now;
-  room.artyWalk = null;
+  room.artyWalk = new Map();
   broadcastState(room);
 }
 
@@ -1772,13 +1832,14 @@ function artyOver(room, winner) {
   finishGame(room);
 }
 
-// The active hero's aim, walk and power, to every screen, now and then.
-function artyPos(room, now) {
-  if (now - (room.artyPosAt || 0) < ARTY_POS_MS) return;
-  room.artyPosAt = now;
+// A hero's aim, walk and power, to every screen, now and then (as they move, or now: `now` 0).
+function artyPos(room, now, id) {
   const G = room.arty;
-  const H = G && G.heroes.get(G.active);
+  const H = G && G.heroes.get(id ?? G.active);
   if (!H) return;
+  room.artyPosAt = room.artyPosAt || new Map();
+  if (now && now - (room.artyPosAt.get(H.id) || 0) < ARTY_POS_MS) return;
+  room.artyPosAt.set(H.id, now);
   io.to(channel(room)).emit('arty:pos', { id: H.id, x: Math.round(H.x), y: H.y, face: H.face, angle: H.angle, stamina: Math.round(H.stamina), power: H.power });
 }
 
@@ -2083,14 +2144,14 @@ io.on('connection', (socket) => {
   socket.on('host:start', () => {
     const { room, isHost } = ctx();
     if (!isHost || !['lobby', 'finished'].includes(room.state) || room.players.size === 0) return;
-    if (['teams', 'draw', 'artillery'].includes(room.mode) && room.players.size < 2) return;
+    if (['teams', 'draw', 'artillery', 'castle'].includes(room.mode) && room.players.size < 2) return;
     startGame(room);
   });
 
   socket.on('host:mode', (data) => {
     const { room, isHost } = ctx();
     if (!isHost || room.state !== 'lobby') return;
-    room.mode = ['teams', 'royale', 'draw', 'brawl', 'artillery'].includes(data?.mode) ? data.mode : 'ffa';
+    room.mode = ['teams', 'royale', 'draw', 'brawl', 'artillery', 'castle'].includes(data?.mode) ? data.mode : 'ffa';
     room.rounds = roundsFor(room);
     broadcastState(room);
   });
@@ -2297,7 +2358,7 @@ io.on('connection', (socket) => {
 
   socket.on('player:claim', (data, cb) => {
     const { room, player } = ctx();
-    if (!player || room.state !== 'playing' || room.ko || ['draw', 'brawl', 'artillery'].includes(room.mode)) return reply(cb, { ok: false, reason: 'not-playing' });
+    if (!player || room.state !== 'playing' || room.ko || ['draw', 'brawl', 'artillery', 'castle'].includes(room.mode)) return reply(cb, { ok: false, reason: 'not-playing' });
     // Battle royale: only your own words, and only while you're still in.
     const f = fieldOf(room, player);
     if (!f || player.out) return reply(cb, { ok: false, reason: 'not-playing' });
@@ -2356,7 +2417,7 @@ io.on('connection', (socket) => {
 
   socket.on('player:skill', (_data, cb) => {
     const { room, player } = ctx();
-    const live = player && room.options.skills && !['draw', 'brawl', 'artillery'].includes(room.mode) && room.state === 'playing' && !room.ko && !(room.boss && room.boss.down)
+    const live = player && room.options.skills && !['draw', 'brawl', 'artillery', 'castle'].includes(room.mode) && room.state === 'playing' && !room.ko && !(room.boss && room.boss.down)
       && fieldOf(room, player) && !player.out;
     if (!live) return reply(cb, { ok: false, reason: 'not-now' });
     if (player.charge < SKILL_WORDS) return reply(cb, { ok: false, reason: 'charging' });
@@ -2367,29 +2428,30 @@ io.on('connection', (socket) => {
   });
 
   // Artillery ---------------------------------------------------------------
-  // Only the hero whose turn it is: walk (held: dir -1, 0 or 1), aim, charge (for the screens to show), use
-  // an item, fire.
+  // Heroes whose turn it is (a team battle's: the whole team at once): walk (held: dir -1, 0 or 1), aim,
+  // charge (for the screens to show), use an item, jump, and lock in their shot (FIRE, below).
   const artyCtx = () => {
     const { room, player } = ctx();
     const G = room && room.arty;
-    if (!player || !G || room.state !== 'playing' || G.phase !== 'aim' || G.active !== player.id) return {};
+    if (!player || !G || room.state !== 'playing' || G.phase !== 'aim' || !G.group.includes(player.id)) return {};
     return { room, player, G };
   };
   socket.on('arty:walk', (data) => {
     const { room, player } = artyCtx();
     if (!room) return;
     const dir = Number(data?.dir);
-    room.artyWalk = { id: player.id, dir: dir > 0 ? 1 : dir < 0 ? -1 : 0 };
+    room.artyWalk.set(player.id, dir > 0 ? 1 : dir < 0 ? -1 : 0);
   });
   socket.on('arty:aim', (data) => {
     const { room, player, G } = artyCtx();
-    if (room && ARTY.aim(G, player.id, data?.angle, Number(data?.face))) artyPos(room, Date.now());
+    if (room && ARTY.aim(G, player.id, data?.angle, Number(data?.face))) artyPos(room, Date.now(), player.id);
   });
   socket.on('arty:charge', (data) => {
     const { room, player, G } = artyCtx();
-    if (!room) return;
-    G.heroes.get(player.id).power = Math.max(0, Math.min(100, Number(data?.power) || 0));
-    artyPos(room, Date.now());
+    const H = room && G.heroes.get(player.id);
+    if (!H || H.plan) return;
+    H.power = Math.max(0, Math.min(100, Number(data?.power) || 0));
+    artyPos(room, Date.now(), player.id);
   });
   socket.on('arty:item', (data, cb) => {
     const { room, player, G } = artyCtx();
@@ -2399,7 +2461,7 @@ io.on('connection', (socket) => {
     reply(cb, { ok: true });
   });
   // Jump (or a bat's flap in mid-air): worked out in full now and played out on every screen. A jump off
-  // the bottom is a KO, and the turn's over, once they've fallen (artyTick).
+  // the bottom is a KO once they've fallen (artyTick).
   socket.on('arty:jump', (data, cb) => {
     const { room, player, G } = artyCtx();
     if (!room) return reply(cb, { ok: false });
@@ -2409,6 +2471,34 @@ io.on('connection', (socket) => {
     if (!j) return reply(cb, { ok: false });
     io.to(channel(room)).emit('arty:jump', j);
     reply(cb, { ok: true, t: j.t });
+  });
+  // Castle: building. Drop a block on a column of your side, take your last one back, say you're done.
+  const buildCtx = () => {
+    const { room, player } = ctx();
+    const G = room && room.arty;
+    if (!player || !G || room.state !== 'playing' || G.phase !== 'build') return {};
+    return { room, player, G };
+  };
+  socket.on('arty:build', (data, cb) => {
+    const { room, player, G } = buildCtx();
+    const b = room && ARTY.build(G, player.id, data?.bx);
+    if (!b) return reply(cb, { ok: false });
+    io.to(channel(room)).emit('arty:brick', { id: player.id, b: b.slice(0, 3) });
+    broadcastState(room);
+    reply(cb, { ok: true, left: ARTY_RULES.CASTLE.per - G.heroes.get(player.id).bricks });
+  });
+  socket.on('arty:unbuild', (_data, cb) => {
+    const { room, player, G } = buildCtx();
+    const b = room && ARTY.unbuild(G, player.id);
+    if (!b) return reply(cb, { ok: false });
+    broadcastState(room);
+    reply(cb, { ok: true, left: ARTY_RULES.CASTLE.per - G.heroes.get(player.id).bricks });
+  });
+  socket.on('arty:done', (data, cb) => {
+    const { room, player, G } = buildCtx();
+    if (!room || !ARTY.doneBuilding(G, player.id, data?.done !== false)) return reply(cb, { ok: false });
+    broadcastState(room);
+    reply(cb, { ok: true });
   });
   // Ghosts (heroes who are out): float over the field, and drop a bomb when it's ready.
   const ghostCtx = () => {
@@ -2433,16 +2523,18 @@ io.on('connection', (socket) => {
     broadcastState(room);
     reply(cb, { ok: true });
   });
+  // FIRE: the hero locks in their shot. Once everyone whose turn it is has, they all fire together.
   socket.on('arty:fire', (data, cb) => {
     const { room, player, G } = artyCtx();
     if (!room) return reply(cb, { ok: false });
-    if (Date.now() < G.busyUntil) return reply(cb, { ok: false, reason: 'busy' });
-    room.artyWalk = null;
-    const shot = ARTY.fire(G, player.id, data, Date.now());
-    if (!shot) return reply(cb, { ok: false });
-    io.to(channel(room)).emit('arty:shot', shot);
-    broadcastState(room);
+    const now = Date.now();
+    if (now < G.heroes.get(player.id).busy) return reply(cb, { ok: false, reason: 'busy' });
+    if (!ARTY.lock(G, player.id, data, now)) return reply(cb, { ok: false });
+    room.artyWalk.delete(player.id);
     reply(cb, { ok: true });
+    artyPos(room, 0, player.id);
+    broadcastState(room);
+    artyCheck(room, now);
   });
 
   // Duel ------------------------------------------------------------------
@@ -2544,7 +2636,7 @@ io.on('connection', (socket) => {
     const { room, player } = ctx();
     if (!player || room.solo) return reply(cb, { ok: false, reason: 'not-here' });
     if (!room.options.chat) return reply(cb, { ok: false, reason: 'off' });
-    const battle = room.mode === 'artillery' && ['countdown', 'playing'].includes(room.state);
+    const battle = isArty(room) && ['countdown', 'playing'].includes(room.state);
     if (room.state !== 'lobby' && !battle) return reply(cb, { ok: false, reason: 'not-lobby' });
     const text = cleanChat(data?.text);
     if (!text) return reply(cb, { ok: false, reason: 'empty' });

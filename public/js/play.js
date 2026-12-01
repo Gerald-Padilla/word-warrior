@@ -70,11 +70,13 @@
   const royaleOn = () => mode === 'royale' && !solo;
   const knockedOut = () => royaleOn() && Boolean(me()?.out);
   const brawlOn = () => mode === 'brawl' && !solo;
-  const artyOn = () => mode === 'artillery' && !solo;
-  // Modes played in two teams: team battle and artillery (unless it's a free for all): the lobby's team
-  // badge, SWITCH TEAM, the results.
-  const artyFfa = () => artyOn() && Boolean(options.artyFfa);
-  const teamMode = () => (mode === 'teams' || (mode === 'artillery' && !options.artyFfa)) && !solo;
+  // Artillery, and Castle (artillery after a building phase).
+  const artyOn = () => (mode === 'artillery' || mode === 'castle') && !solo;
+  const castleOn = () => mode === 'castle' && !solo;
+  // Modes played in two teams: team battle, artillery (unless it's a free for all) and castle: the lobby's
+  // team badge, SWITCH TEAM, the results.
+  const artyFfa = () => mode === 'artillery' && !solo && Boolean(options.artyFfa);
+  const teamMode = () => (mode === 'teams' || mode === 'castle' || (mode === 'artillery' && !options.artyFfa)) && !solo;
 
   // ---- viewport: keep the typing bar above the on-screen keyboard ----
   // A PC window or a tablet gets the phone layout scaled up (--ui), so nothing ends up tiny on a big
@@ -1819,7 +1821,7 @@
     const drawing = drawOn();
     opts.append(el('span', {
       class: 'pick',
-      text: artyOn() ? `${artyFfa() ? 'LAST HERO' : 'LAST TEAM'} STANDING · SUDDEN DEATH AT TURN ${rounds[0]?.turns || AR.TURNS.full}`
+      text: artyOn() ? `${castleOn() ? 'BUILD, THEN ' : ''}${artyFfa() ? 'LAST HERO' : 'LAST TEAM'} STANDING · SUDDEN DEATH AT TURN ${rounds[0]?.turns || AR.TURNS.full}`
         : brawlOn() ? `${clockText(rounds[0] ? rounds[0].duration : 240000)} ARENA FIGHT`
         : drawing ? (rounds.length === 1 ? 'EVERYONE DRAWS ONCE' : `EVERYONE DRAWS ${rounds.length} TIMES`)
         : royaleOn() ? 'NO ROUNDS: EASY > MEDIUM > HARD' : one ? `ONE ROUND · ${rounds[0]?.title || ''}` : `${rounds.length} ROUNDS`,
@@ -1878,7 +1880,9 @@
     const shots = AR.SHOTS[mine.cls] || AR.SHOTS.knight;
     const mount = AR.MOUNTS[mine.pet] || AR.MOUNTS[0];
     const rows = artyOn() ? [
-      ['TURNS', 'Your team and theirs take turns. When it\'s yours, your phone buzzes and the controls light up.'],
+      castleOn() ? ['BUILD', `First, build your castle: ${AR.CASTLE.per} blocks each, on your side. Tap the field where you want one (or ${pcControls ? 'arrow keys and Space' : '◀ ▶ and PLACE'}): it drops onto whatever's under it. UNDO takes it back; DONE when you're finished. Blasts dig into blocks less deep than into the ground.`] : null,
+      artyFfa() ? ['TURNS', 'Heroes take turns, one at a time. When it\'s yours, your phone buzzes and the controls light up.']
+        : ['TURNS', `Your team and theirs take turns. On yours, your whole team aims at once: when you've aimed, ${pcControls ? 'hold Space' : 'hold FIRE'} to lock in your shot. Once everyone's ready (or time's up), you all fire together!`],
       ['MOVE', pcControls ? 'Left and right arrow keys walk a little (the blue bar).' : '◀ ▶ walk a little each turn (the blue bar). Walking turns you round.'],
       ['JUMP', `${pcControls ? 'Press J' : 'Tap JUMP'} to jump the way you face: out of a hole, or over a gap. It uses up some of your walk.`],
       ['AIM', pcControls ? 'Up and down arrow keys set the angle.' : '▲ ▼ set the angle. Drag the battlefield to look around.'],
@@ -2068,9 +2072,14 @@
   socket.on('arty:pos', (p) => aView.onPos(p));
   socket.on('arty:shot', (shot) => aView.onShot(shot));
   socket.on('arty:fell', ({ id }) => aView.fell(id));
-  socket.on('arty:pass', ({ id }) => {
-    aView.callout('TIME UP!', '#ff5a4d', id === you ? 'You ran out of time' : `${nameOf(id)} lost the turn`);
+  socket.on('arty:pass', ({ id, team }) => {
+    if (team !== null && team !== undefined) aView.callout('TIME UP!', '#ff5a4d', `${TEAMS[team].name}' turn is over`);
+    else aView.callout('TIME UP!', '#ff5a4d', id === you ? 'You ran out of time' : `${nameOf(id)} lost the turn`);
     if (id === you && navigator.vibrate) navigator.vibrate(120);
+  });
+  socket.on('arty:built', () => {
+    aView.callout('TO BATTLE!', '#ffd23f', 'The castles are built');
+    Sfx.play('go');
   });
   socket.on('arty:item', ({ id, item }) => aView.callout(item === 'heal' ? 'HEAL!' : 'DOUBLE SHOT!', '#8be36b', nameOf(id)));
 
@@ -2126,6 +2135,7 @@
   // The turn's clock, both teams' HP, your score and team, the countdown, and what you're waiting for.
   function renderArty() {
     renderArtyChat();
+    $('#aRound').textContent = castleOn() ? 'CASTLE' : 'ARTILLERY';
     const A = arty;
     const mine = me();
     const ffa = artyFfa();
@@ -2136,9 +2146,9 @@
     const standing = [...aView.heroes.values()].filter((x) => x.alive).length;
     $('#aTeam').textContent = ffa ? `${standing} LEFT` : team.short;
     $('#aTeam').style.color = ffa ? '' : team.color;
-    const aiming = A && A.phase === 'aim';
+    const aiming = A && (A.phase === 'aim' || A.phase === 'build');
     const left = aiming ? Math.max(0, A.endsAt - now()) : 0;
-    $('#aTime').textContent = aiming ? `0:${String(Math.ceil(left / 1000)).padStart(2, '0')}` : A ? `TURN ${A.turn}` : '';
+    $('#aTime').textContent = aiming ? `${Math.floor(left / 60000)}:${String(Math.ceil(left / 1000) % 60).padStart(2, '0')}` : A ? `TURN ${A.turn}` : '';
     $('#aTime').classList.toggle('low', aiming && left <= 5000);
     (teams || [{ hp: 0, max: 1 }, { hp: 0, max: 1 }]).forEach((t, i) => {
       $(`#aHp${i}`).textContent = t.hp;
@@ -2157,8 +2167,9 @@
     let lines = null;
     if (st === 'countdown') {
       const n = Math.ceil(Math.max(0, state.phaseEndsAt - now()) / 1000);
-      lines = ['ARTILLERY', n > 3 ? 'READY?' : String(Math.max(1, n)), ffa ? 'Every hero for themselves: last one standing wins! Set your angle, hold FIRE, mind the wind!'
-        : `You're on ${team.name}. Set your angle, hold FIRE to charge, mind the wind!`];
+      lines = [castleOn() ? 'CASTLE' : 'ARTILLERY', n > 3 ? 'READY?' : String(Math.max(1, n)), ffa ? 'Every hero for themselves: last one standing wins! Set your angle, hold FIRE, mind the wind!'
+        : castleOn() ? `You're on ${team.name}. First build your castle, then fire together with your team!`
+          : `You're on ${team.name}. Your team aims together: hold FIRE to lock in your shot, and you all fire at once!`];
     } else if (h && !h.alive && !aView.replay && performance.now() - (h.koAt || 0) < 6000) {
       lines = ['KNOCKED OUT', "YOU'RE A GHOST", 'Float anywhere with ◀ ▶ ▲ ▼ and drop a ghost bomb every few turns!'];
     }
@@ -2166,7 +2177,28 @@
     if (lines) [1, 2, 3].forEach((i) => { $(`#aO${i}`).textContent = lines[i - 1]; });
     // What's happening.
     let wait = '';
-    if (A && A.active) {
+    const group = (A && A.group) || [];
+    const readyN = ((A && A.ready) || []).length;
+    if (A && A.phase === 'build') {
+      // Castle: building.
+      const blocks = AR.CASTLE.per - (h ? h.bricks || 0 : 0);
+      wait = !h ? 'THE TEAMS ARE BUILDING...' : h.done ? 'DONE! WAITING FOR THE OTHERS (BUILD MORE TO CHANGE IT)'
+        : `BUILD YOUR CASTLE! TAP THE FIELD, OR ◀ ▶ AND PLACE · ${blocks} BLOCK${blocks === 1 ? '' : 'S'} LEFT`;
+    } else if (A && A.active && A.together && group.length) {
+      // A team's turn: everyone on it aims at once, then they all fire.
+      const ours = group.includes(you);
+      const mineReady = (A.ready || []).includes(you);
+      wait = A.phase === 'aim'
+        ? ours ? (mineReady ? `READY! WAITING FOR ${group.length - readyN} MORE...` : `YOUR TEAM'S TURN! AIM, THEN FIRE · ${readyN}/${group.length} READY`)
+          : `${TEAMS[A.team].name} ARE AIMING · ${readyN}/${group.length} READY`
+        : A.phase === 'fly' ? 'INCOMING!' : A.phase === 'pass' ? 'NEXT TURN...' : '';
+      if (h && !h.alive && h.ghostWait >= 0 && st === 'playing') {
+        wait = h.armed ? 'GHOST: YOUR BOMB DROPS AFTER THIS SHOT'
+          : h.ghostWait > 0 ? `GHOST: ◀ ▶ ▲ ▼ FLOAT · BOMB IN ${h.ghostWait} TURN${h.ghostWait === 1 ? '' : 'S'}`
+            : A.phase === 'aim' ? 'GHOST: BOMB READY! FLOAT OVER A FOE, TAP DROP' : 'GHOST: BOMB READY ON THE NEXT TURN';
+      }
+      if (A.boost > 1) wait += ` · SUDDEN DEATH x${A.boost}`;
+    } else if (A && A.active) {
       const p = players.find((x) => x.id === A.active);
       const who = A.active === you ? 'YOUR TURN' : ffa ? (p ? p.name : 'Someone') : `${p ? p.name : 'Someone'} (${TEAMS[A.team].short})`;
       wait = A.phase === 'aim' ? (A.active === you ? 'YOUR TURN! AIM AND FIRE' : `${who} IS AIMING...`)
@@ -2181,7 +2213,7 @@
       if (A.boost > 1) wait += ` · SUDDEN DEATH x${A.boost}`;
     } else if (st === 'countdown' || (A && A.phase === 'start')) wait = 'GET READY...';
     $('#aWait').textContent = wait;
-    if (aiming && A.active === you && left > 0 && left <= 5000) {
+    if (aiming && (A.active === you || (group.includes(you) && !(A.ready || []).includes(you))) && left > 0 && left <= 5000) {
       const sec = Math.ceil(left / 1000);
       if (sec !== lastTick) Sfx.play('tick');
       lastTick = sec;

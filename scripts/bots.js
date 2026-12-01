@@ -166,6 +166,7 @@ for (let i = 0; i < count; i++) {
     }
   });
   let haunted = 0; // the turn our ghost last dropped a bomb on
+  let built = null; // the castle battle (its seed) we've built for
   let pos = null; // where our hero is, as the server says while it moves
   let afterBounce = null; // what to do once a trampoline has thrown us up onto a perch
   socket.on('arty:pos', (p) => {
@@ -202,7 +203,26 @@ for (let i = 0; i < count; i++) {
       }
       return;
     }
-    if (A.phase !== 'aim' || A.active !== me || planned === A.turn) return;
+    // Castle: build a wall in front of us (toward the other side), a block at a time, then say we're done.
+    if (A.phase === 'build') {
+      if (built === A.seed || !H.alive) return;
+      built = A.seed;
+      const dir = H.team === 0 ? 1 : -1;
+      const C = AR.CASTLE;
+      const size = C.block * AR.MAP.CELL;
+      const n = Math.floor(AR.MAP.W / size);
+      const zone = Math.floor(n * C.zone);
+      const lo = H.team === 0 ? 0 : n - zone;
+      const hi = H.team === 0 ? zone - 1 : n - 1;
+      const c0 = Math.floor((H.x + dir * 70) / size);
+      const cols = [];
+      for (let k = 0; k < 3; k++) for (let up = 0; up < 4; up++) cols.push(Math.max(lo, Math.min(hi, c0 + dir * k)));
+      cols.forEach((bx, k) => setTimeout(() => socket.emit('arty:build', { bx }, () => {}), 800 + k * (350 + Math.random() * 400)));
+      setTimeout(() => socket.emit('arty:done', { done: true }, () => {}), 800 + cols.length * 800 + 500);
+      return;
+    }
+    // Our turn (a team's: all of us at once), and we haven't locked in our shot yet.
+    if (A.phase !== 'aim' || !(A.group && A.group.length ? A.group : [A.active]).includes(me) || (A.ready || []).includes(me) || planned === A.turn) return;
     planned = A.turn;
     if (!foes.length) return;
     pos = { x: H.x, y: H.y };

@@ -1,5 +1,7 @@
-// Artillery: the battle on the server. Heroes take turns (two teams, or free for all): the hero whose turn
-// it is can walk a little, jump, aim and fire. A shot is worked out here in full the moment it's fired
+// Artillery: the battle on the server. Heroes take turns (two teams, or free for all): on a team battle's
+// turn the whole team aims at once and, once everyone has locked in their shot, they all fire together
+// (free for all: one hero at a time). Heroes whose turn it is can walk a little, jump, aim and fire. A castle
+// battle starts with everyone building blocks on their side. A shot is worked out here in full the moment it's fired
 // (where it flies, what it blows up, who gets hurt or falls) and sent to every screen to play out. Heroes
 // who are knocked out haunt the field as ghosts, and sudden death floods it. No sockets here: server.js
 // runs the turns' clocks and passes things on. The numbers live in public/js/arty-rules.js, which the
@@ -12,15 +14,22 @@ const { MAP, HERO_MID, HERO_R } = A;
 const foe = (G, H, T) => (G.ffa ? H.id !== T.id : H.team !== T.team);
 const ally = (G, H, T) => (G.ffa ? H.id === T.id : H.team === T.team);
 
-function createArty({ players, length = 'full', level = 'normal', specials = true, ffa = false, rng = Math.random }) {
+// together: a team battle's turns are the whole team at once (else one hero at a time). castle: a building
+// phase first (and battlefields to build on).
+function createArty({ players, length = 'full', level = 'normal', specials = true, ffa = false, together = false, castle = false, rng = Math.random }) {
   const seed = Math.floor(rng() * 1e9);
-  // Team battles and free for all each have their own battlefields.
-  const pool = A.stylesFor(ffa);
+  if (castle) ffa = false;
+  // Team battles and free for all each have their own battlefields (and castles theirs).
+  const pool = castle ? A.castleStyles() : A.stylesFor(ffa);
   const style = pool[Math.floor(rng() * pool.length)];
   const G = {
     seed,
     style,
     ffa: Boolean(ffa),
+    together: Boolean(together) && !ffa,
+    castle: Boolean(castle),
+    bricks: [], // castle blocks: [column, top row, team, hero] in the order they went up
+    group: [], // whose turn it is: the team's heroes standing (free for all: one hero)
     terrain: new A.Terrain(seed, style),
     craters: [], // [x, y, r, grow?] in the order they happened, so a screen that joins late can rebuild the ground
     heroes: new Map(),
@@ -28,20 +37,16 @@ function createArty({ players, length = 'full', level = 'normal', specials = tru
     next: [0, 0], // whose turn it is next, in each team
     team: rng() < 0.5 ? 0 : 1, // the team that just went (the other goes first)
     turn: 0,
-    turns: A.TURNS[length] || A.TURNS.full,
+    turns: together && !ffa ? A.TOGETHER.turns[length] || A.TOGETHER.turns.full : A.TURNS[length] || A.TURNS.full,
     level: A.LEVELS[level] || A.LEVELS.normal,
     specials,
     wind: 0,
     water: null, // sudden death: the water's surface (y), rising every turn
-    phase: 'start', // 'aim' (someone's turn), 'fly' (a shot playing out), 'pass' (time ran out), 'over'
-    active: null,
+    // 'build' (castle: building), 'start', 'aim' (someone's turn), 'fly' (a shot playing out), 'pass' (time
+    // ran out), 'over'
+    phase: castle ? 'build' : 'start',
+    active: null, // the first of the group
     endsAt: 0,
-    double: false, // the active hero used DOUBLE this turn
-    busyUntil: 0, // the active hero is in the air (jumping) until then
-    hop: null, // their jump: { t0, path }, and whether they've flapped (a bat's second jump) in it
-    flapped: false,
-    fallAt: 0, // a hero who jumped off the bottom is out at this time (fallId), unless a flap saves them
-    fallId: null,
     mult: 1, // the shot being worked out hits this much harder (FURY)
     orbs: [], // power-ups floating over the field: { id, kind, x, y }
     orbSeq: 0,
@@ -164,6 +169,10 @@ function addHero(G, p, team = p.team, i = null, n = 1) {
     fury: false, shield: false, haste: false, twin: false, // power-ups waiting to be used
     ghostWait: 0, gx: spot.x, gy: 0, armed: false, // once knocked out: turns until its ghost bomb is ready, where it floats, and whether it's dropping one
     streak: 0, // shots in a row (their own turns) that hit a foe
+    plan: null, // the shot they've locked in this turn: { power, special, alt }
+    dbl: false, // DOUBLE used this turn
+    busy: 0, hop: null, flapped: false, fallAt: 0, // in the air until busy (their jump, and a bat's flap in it); off the bottom: out at fallAt
+    bricks: 0, done: false, // castle: blocks they've built, and whether they're done building
     score: 0, dealt: 0, kos: 0, deaths: 0, best: 0, far: 0, power: 0, lastPower: 0, orbs: 0, haunted: 0,
   };
   G.heroes.set(H.id, H);
@@ -180,36 +189,47 @@ function removeHero(G, id) {
 
 const aliveIn = (G, team) => [...G.heroes.values()].filter((H) => H.team === team && H.alive);
 
-// The next hero to go: the other team if it has anyone standing, taking its heroes in turn (free for
-// all: the next hero standing, round and round).
+// The next turn: the other team if it has anyone standing. Team turns: all its heroes standing at once;
+// otherwise its heroes in turn (free for all: the next hero standing, round and round). Returns the first
+// hero whose turn it is (null: nobody's left).
 function startTurn(G, now) {
   let team = 1 - G.team;
   if (!aliveIn(G, team).length) team = G.team;
   const list = G.order[team];
-  let H = null;
-  for (let k = 0; k < list.length && !H; k++) {
-    const h = G.heroes.get(list[(G.next[team] + k) % list.length]);
-    if (h && h.alive) {
-      H = h;
-      G.next[team] = (G.next[team] + k + 1) % list.length;
+  let group = [];
+  if (G.together) group = list.map((id) => G.heroes.get(id)).filter((h) => h && h.alive);
+  else {
+    for (let k = 0; k < list.length && !group.length; k++) {
+      const h = G.heroes.get(list[(G.next[team] + k) % list.length]);
+      if (h && h.alive) {
+        group = [h];
+        G.next[team] = (G.next[team] + k + 1) % list.length;
+      }
     }
   }
-  if (!H) return null;
+  if (!group.length) return null;
   G.team = team;
   G.turn += 1;
-  G.active = H.id;
+  G.group = group.map((h) => h.id);
+  G.active = G.group[0];
   G.phase = 'aim';
-  G.double = false;
-  G.busyUntil = 0;
   G.wind = Math.round((G.rng() * 2 - 1) * G.level.wind);
-  G.endsAt = now + G.level.turnMs;
-  // Your shield lasts until now; HASTE doubles how far you can go this turn.
-  H.shield = false;
-  H.maxStamina = A.STAMINA * (mountOf(H).stamina || 1) * (H.haste ? A.ORBS.haste.stamina : 1);
-  H.haste = false;
-  H.stamina = H.maxStamina;
-  H.power = 0;
-  if (G.specials) H.special = Math.min(A.SPECIAL_MAX, H.special + A.SPECIAL_PER_TURN);
+  G.endsAt = now + G.level.turnMs + (G.together ? A.TOGETHER.ms : 0);
+  for (const H of group) {
+    // Your shield lasts until now; HASTE doubles how far you can go this turn.
+    H.shield = false;
+    H.maxStamina = A.STAMINA * (mountOf(H).stamina || 1) * (H.haste ? A.ORBS.haste.stamina : 1);
+    H.haste = false;
+    H.stamina = H.maxStamina;
+    H.power = 0;
+    H.plan = null;
+    H.dbl = false;
+    H.busy = 0;
+    H.hop = null;
+    H.flapped = false;
+    if (G.specials) H.special = Math.min(A.SPECIAL_MAX, H.special + A.SPECIAL_PER_TURN);
+  }
+  const H = group[0];
   if (G.turn === 1 || (G.turn % A.ORB.every === 1 && G.orbs.length < A.ORB.max)) spawnOrb(G);
   // Ghosts get closer to their next bomb.
   for (const T of G.heroes.values()) if (!T.alive && T.ghostWait > 0) T.ghostWait -= 1;
@@ -251,9 +271,10 @@ function grab(G, H, orbId, t, events) {
   else if (o.kind === 'triple') H.twin = true;
 }
 
+// A hero whose turn it is, standing, who hasn't locked in their shot yet.
 const mine = (G, id) => {
   const H = G.heroes.get(id);
-  return G.phase === 'aim' && H && H.alive && G.active === id ? H : null;
+  return G.phase === 'aim' && H && H.alive && !H.plan && G.group.includes(id) ? H : null;
 };
 
 // Walk the active hero dir (-1 or 1) for dt seconds, along the ground, while their stamina lasts (their
@@ -351,11 +372,10 @@ function leap(G, H, now, boings, j, flap = false) {
   if (!flap && Math.abs(j.x - H.x) > 4) H.face = j.x > H.x ? 1 : -1;
   H.x = Math.round(j.x);
   H.y = j.y;
-  G.busyUntil = now + j.t;
-  G.hop = { t0: now, path: j.path };
-  G.flapped = flap;
-  G.fallAt = j.fell ? now + j.t : 0;
-  G.fallId = j.fell ? H.id : null;
+  H.busy = now + j.t;
+  H.hop = { t0: now, path: j.path };
+  H.flapped = flap;
+  H.fallAt = j.fell ? now + j.t : 0;
   return { id: H.id, path: j.path, t: j.t, fell: j.fell, flap, x: H.x, y: H.y, stamina: Math.round(H.stamina), boings };
 }
 
@@ -369,10 +389,10 @@ function jump(G, id, now) {
   if (!H) return null;
   const M = mountOf(H);
   let from = [H.x, H.y];
-  const flap = now < G.busyUntil;
+  const flap = now < H.busy;
   if (flap) {
-    if (!M.flap || G.flapped || !G.hop) return null;
-    from = pathAt(G.hop.path, now - G.hop.t0);
+    if (!M.flap || H.flapped || !H.hop) return null;
+    from = pathAt(H.hop.path, now - H.hop.t0);
   }
   if (!flap && onSpring(G, H.x, H.y)) return spring(G, H, now, H.face);
   const cost = Math.round(A.JUMP.cost * (M.jumpCost || 1) * (flap ? 0.5 : 1));
@@ -389,15 +409,17 @@ function jump(G, id, now) {
   return leap(G, H, now, boings, j, flap);
 }
 
-// A hero who jumped off the bottom is out once they've fallen. Returns their id when it happens.
+// Heroes who jumped off the bottom are out once they've fallen. Returns their ids (null: nobody).
 function fallNow(G, now) {
-  if (!G.fallAt || now < G.fallAt) return null;
-  const H = G.heroes.get(G.fallId);
-  G.fallAt = 0;
-  G.fallId = null;
-  if (!H || !H.alive) return null;
-  knockOut(G, H, null, 0, [], 'fell');
-  return H.id;
+  const out = [];
+  for (const H of G.heroes.values()) {
+    if (!H.fallAt || now < H.fallAt) continue;
+    H.fallAt = 0;
+    if (!H.alive) continue;
+    knockOut(G, H, null, 0, [], 'fell');
+    out.push(H.id);
+  }
+  return out.length ? out : null;
 }
 
 function aim(G, id, angle, face) {
@@ -416,11 +438,67 @@ function useItem(G, id, item) {
     H.hp = Math.min(H.max, H.hp + A.ITEMS.heal.hp);
   }
   if (item === 'double') {
-    if (G.double) return false;
-    G.double = true;
+    if (H.dbl) return false;
+    H.dbl = true;
   }
   H.items[item] = 0;
   return true;
+}
+
+// ---- castle: the building phase --------------------------------------------------------------
+// A hero drops a block on column `bx` (in blocks): on their own side, landing on whatever's highest under
+// it, not too high, not on anyone. Returns it, [column, top row, team, hero], or null.
+function build(G, id, bx) {
+  const H = G.heroes.get(id);
+  const C = A.CASTLE;
+  if (G.phase !== 'build' || !H || H.done || H.bricks >= C.per) return null;
+  bx = Math.floor(Number(bx));
+  if (!Number.isFinite(bx) || bx < 0 || bx >= A.COLS / C.block) return null;
+  const x0 = bx * C.block * MAP.CELL;
+  const x1 = x0 + C.block * MAP.CELL;
+  const side = H.team === 0 ? [0, MAP.W * C.zone] : [MAP.W * (1 - C.zone), MAP.W];
+  if (x0 < side[0] || x1 > side[1]) return null;
+  const top = G.terrain.landing(bx, C.block);
+  if (top === null || top * MAP.CELL < C.top) return null;
+  if ([...G.heroes.values()].some((T) => T.alive && T.x > x0 - 16 && T.x < x1 + 16)) return null;
+  G.terrain.brick(bx * C.block, top, C.block, 7 + H.team);
+  H.bricks += 1;
+  const b = [bx, top, H.team, H.id];
+  G.bricks.push(b);
+  return b;
+}
+
+// Takes back the hero's last block (not if another is sitting on it). Returns it, or null.
+function unbuild(G, id) {
+  const H = G.heroes.get(id);
+  const C = A.CASTLE;
+  if (G.phase !== 'build' || !H || H.done) return null;
+  for (let i = G.bricks.length - 1; i >= 0; i--) {
+    const [bx, top] = G.bricks[i];
+    if (G.bricks[i][3] !== id) continue;
+    for (let cx = bx * C.block; cx < (bx + 1) * C.block; cx++) {
+      const k = top > 0 ? G.terrain.cells[(top - 1) * A.COLS + cx] : 0;
+      if (k === 7 || k === 8) return null;
+    }
+    G.terrain.unbrick(bx * C.block, top, C.block);
+    H.bricks -= 1;
+    return G.bricks.splice(i, 1)[0];
+  }
+  return null;
+}
+
+// A hero's done building (or isn't).
+function doneBuilding(G, id, done = true) {
+  const H = G.heroes.get(id);
+  if (G.phase !== 'build' || !H) return false;
+  H.done = Boolean(done);
+  return true;
+}
+
+// Is everyone who's here done building (and is anyone here)?
+function built(G, here = () => true) {
+  const live = [...G.heroes.values()].filter((H) => here(H.id));
+  return live.length > 0 && live.every((H) => H.done);
 }
 
 // ---- ghosts --------------------------------------------------------------------------
@@ -474,36 +552,80 @@ function ghostVolley(G, now) {
 }
 
 // ---- firing --------------------------------------------------------------------------
-// Fire! Works out the whole shot: every shell's path, what each blast does, who falls, then the ghosts'
-// bombs. Returns what the screens need to play it out: { id, special, shells: [{ kind, t0, path, booms }],
-// events, total, hype (how it went, for the callouts), slow (knockouts: each one plays in slow motion) }.
-function fire(G, id, data, now) {
+// A hero locks in their shot (FIRE): the angle and facing they're aiming at, the power, which shot. It
+// flies when everyone's ready (see ready and volley). false: not now (not their turn, already locked in,
+// or in the air).
+function lock(G, id, data, now) {
   const H = mine(G, id);
-  if (!H || now < G.busyUntil) return null;
+  if (!H || now < H.busy) return false;
   aim(G, id, data?.angle, data?.face);
   const power = Math.max(0, Math.min(100, Number(data?.power) || 0));
-  const kit = A.SHOTS[H.cls];
   const special = (data?.shot === 'special' || Boolean(data?.special)) && G.specials && H.special >= A.SPECIAL_MAX;
-  const alt = !special && data?.shot === 'two';
+  H.plan = { power, special, alt: !special && data?.shot === 'two' };
+  H.power = power;
+  return true;
+}
+
+// Is everyone whose turn it is ready: every hero standing who's here (`here(id)`: their phone's
+// connected) has locked in, and someone has?
+function ready(G, here = () => true) {
+  const live = G.group.map((id) => G.heroes.get(id)).filter((H) => H && H.alive && (H.plan || here(H.id)));
+  return live.length > 0 && live.every((H) => H.plan);
+}
+
+// Fire! Every locked-in shot of the heroes whose turn it is (or just `ids`), together, a moment apart: every
+// shell's path, what each blast does, who falls, then the ghosts' bombs. Returns what the screens need to
+// play it out: { id (one shooter) or team, shooters: [{ id, angle, face, power, special, alt }], shells:
+// [{ kind, t0, path, booms, by }], events, total, hype (how it went, for the callouts), slow (knockouts:
+// each one plays in slow motion) }. null if nobody had locked in.
+function volley(G, now, ids = G.group) {
+  const shooters = ids.map((id) => G.heroes.get(id)).filter((H) => H && H.alive && H.plan);
+  if (!shooters.length) return null;
+  const out = { id: shooters.length === 1 ? shooters[0].id : null, team: G.team, wind: G.wind, shooters: [], shells: [], events: [], total: 0 };
+  let last = 0;
+  const hypes = [];
+  shooters.forEach((H, i) => {
+    const foes = [...G.heroes.values()].filter((T) => T.alive && foe(G, H, T));
+    const e0 = out.events.length;
+    const s0 = out.shells.length;
+    const { def, end, info } = shoot(G, H, out, i * A.TOGETHER.gap);
+    out.shooters.push(info);
+    last = Math.max(last, end);
+    hypes.push({ id: H.id, ...hypeOf(G, H, def, { events: out.events.slice(e0), shells: out.shells.slice(s0) }, foes) });
+  });
+  if (shooters.length === 1) Object.assign(out, out.shooters[0], { id: shooters[0].id });
+  out.hype = together(hypes);
+  // Then the ghosts' bombs, once it's all landed.
+  ghostBombs(G, out, last + 350);
+  out.total = Math.max(500, ...out.shells.map((s) => s.end));
+  out.slow = out.events.filter((e) => e.type === 'ko').length;
+  G.phase = 'fly';
+  G.endsAt = now + out.total + A.SHOW_MS + out.slow * A.SLOWMO_EXTRA;
+  return out;
+}
+
+// One hero's locked-in shot, from `t0` (ms into the volley `out`): `count` shells at once (fanned out) or one
+// after another (`gap`); DOUBLE and TWIN SHOT fire it again, FURY hits harder. Returns the shot fired, when
+// it's done, and what the screens need about it.
+function shoot(G, H, out, t0) {
+  const { power, special, alt } = H.plan;
+  const kit = A.SHOTS[H.cls];
   const def = special ? kit.special.shot : alt ? kit.alt.shot : kit.shot;
   if (special) H.special = 0;
   H.lastPower = power;
-  // Power-ups this shot uses up: FURY hits harder, TWIN SHOT fires it once more (on top of DOUBLE).
   G.mult = H.fury ? A.ORBS.fury.mult : 1;
-  const rounds = 1 + (G.double ? 1 : 0) + (H.twin ? 1 : 0);
-  const out = { id: H.id, special, alt, angle: H.angle, face: H.face, power, wind: G.wind, fury: H.fury, twin: H.twin, shells: [], events: [], total: 0 };
+  const rounds = 1 + (H.dbl ? 1 : 0) + (H.twin ? 1 : 0);
+  const info = { id: H.id, special, alt, angle: H.angle, face: H.face, power, fury: H.fury, twin: H.twin };
   H.fury = false;
   H.twin = false;
-  const foes = [...G.heroes.values()].filter((T) => T.alive && foe(G, H, T));
-  // One volley: `count` shells at once (fanned out) or one after another (`gap`). DOUBLE fires it again.
+  H.dbl = false;
+  H.plan = null;
   const volley = [];
   const n = def.count || 1;
-  for (let i = 0; i < n; i++) {
-    volley.push({ t0: def.gap ? i * def.gap : 0, off: def.spread ? (i - (n - 1) / 2) * def.spread : 0 });
-  }
-  let start = 0;
+  for (let i = 0; i < n; i++) volley.push({ t0: def.gap ? i * def.gap : 0, off: def.spread ? (i - (n - 1) / 2) * def.spread : 0 });
+  let start = t0;
+  let end = t0;
   for (let round = 0; round < rounds; round++) {
-    let end = start;
     for (const v of volley) {
       if (!H.alive && !def.teleport) break;
       end = Math.max(end, shell(G, H, def, power, v.off, start + v.t0, out));
@@ -511,14 +633,28 @@ function fire(G, id, data, now) {
     start = end + 350;
   }
   G.mult = 1;
-  out.hype = hypeOf(G, H, def, out, foes);
-  // Then the ghosts' bombs, once it's all landed.
-  ghostBombs(G, out, start);
-  out.total = Math.max(500, ...out.shells.map((s) => s.end));
-  out.slow = out.events.filter((e) => e.type === 'ko').length;
-  G.phase = 'fly';
-  G.endsAt = now + out.total + A.SHOW_MS + out.slow * A.SLOWMO_EXTRA;
-  return out;
+  return { def, end, info };
+}
+
+// One hero fires now, on their own (their shot locked in and fired at once).
+function fire(G, id, data, now) {
+  if (!lock(G, id, data, now)) return null;
+  return volley(G, now, [id]);
+}
+
+// How a team's volley went, from each shooter's: knockouts add up, foes hit too (each once), a bullseye or
+// an own goal from anyone counts. `who`: the shooter it was most about (for the callout's name), `hot`:
+// the one on the longest run of hits.
+function together(list) {
+  if (list.length === 1) return { ...list[0], who: list[0].id, hot: list[0].id };
+  const hit = new Set(list.flatMap((h) => h.ids));
+  const best = list.slice().sort((a, b) => b.kos - a.kos || Number(b.direct) - Number(a.direct) || b.hits - a.hits)[0];
+  const hot = list.slice().sort((a, b) => b.streak - a.streak)[0];
+  return {
+    kos: list.reduce((n, h) => n + h.kos, 0), hits: hit.size, ids: [...hit], direct: list.some((h) => h.direct),
+    own: list.some((h) => h.own), ownKo: list.some((h) => h.ownKo), self: !hit.size && list.some((h) => h.self),
+    close: !hit.size && list.some((h) => h.close), streak: hot.streak, who: best.id, hot: hot.id,
+  };
 }
 
 // How the shot went, for the screens' callouts: foes knocked out and hit, a direct hit, hurting your own
@@ -548,11 +684,11 @@ function hypeOf(G, H, def, out, foes) {
   // A near miss: nothing hit, but a blast landed close to a foe.
   let close = false;
   if (!hit.size) {
-    for (const s of out.shells) {
+    for (const s of out.shells.filter((sh) => sh.by === H.id)) {
       for (const b of s.booms) if (foes.some((T) => Math.hypot(T.x - b.x, T.y - HERO_MID - b.y) < (b.r || def.r) + HERO_R + 60)) close = true;
     }
   }
-  return { kos, hits: hit.size, direct, own, ownKo, self, close, streak: H.streak };
+  return { kos, hits: hit.size, ids: [...hit], direct, own, ownKo, self, close, streak: H.streak };
 }
 
 // One shell: fly it, blow it up (and bounce it, roll it, split it, burst it), apply what happens.
@@ -561,7 +697,7 @@ function hypeOf(G, H, def, out, foes) {
 function shell(G, H, def, power, off, t0, out, from = null) {
   const heroes = () => [...G.heroes.values()].filter((h) => h.alive).map((h) => ({ id: h.id, x: h.x, y: h.y }));
   let s = from || A.launch(H.x, H.y, H.face, H.angle + off, power);
-  const record = { kind: def.kind, big: def.big || 1, t0, path: [], booms: [], end: t0 };
+  const record = { kind: def.kind, big: def.big || 1, t0, path: [], booms: [], end: t0, by: H.id };
   out.shells.push(record);
   let t = t0;
   let done = t0;
@@ -840,22 +976,25 @@ function finish(G, winner) {
 // What every screen gets with the room's state: the battlefield (seed and style), whose turn, the wind, the
 // water (sudden death), the power-ups ([id, kind, x, y]) and every hero: [id, team, x, y, hp, alive, face,
 // angle, special, heal item, double item, stamina, last power, power-ups waiting (1 fury, 2 shield, 4 haste,
-// 8 twin), most stamina, ghost: turns until its bomb is ready (-1 alive), where it floats (x), dropping a
-// bomb, where it floats (y)].
+// 8 twin, 16 DOUBLE this turn), most stamina, ghost: turns until its bomb is ready (-1 alive), where it
+// floats (x), dropping a bomb, where it floats (y), castle: blocks built, done building]. `group`: whose
+// turn it is, `ready`: who of them has locked in their shot. `bricks`: the castle blocks [column, top, team].
 function stateOf(G) {
   return {
-    seed: G.seed, style: G.style, ffa: G.ffa, turn: G.turn, turns: G.turns, team: G.team, active: G.active, wind: G.wind, phase: G.phase,
-    endsAt: G.endsAt, double: G.double, winner: G.winner, specials: G.specials, turnMs: G.level.turnMs, boost: Math.round(sudden(G) * 10) / 10,
+    seed: G.seed, style: G.style, ffa: G.ffa, together: G.together, castle: G.castle, turn: G.turn, turns: G.turns, team: G.team, active: G.active,
+    group: G.group, ready: G.group.filter((id) => G.heroes.get(id)?.plan), wind: G.wind, phase: G.phase,
+    endsAt: G.endsAt, double: false, bricks: G.bricks.map(([bx, top, team]) => [bx, top, team]), winner: G.winner, specials: G.specials, turnMs: G.level.turnMs + (G.together ? A.TOGETHER.ms : 0), boost: Math.round(sudden(G) * 10) / 10,
     water: G.water,
     orbs: G.orbs.map((o) => [o.id, o.kind, o.x, o.y]),
     heroes: [...G.heroes.values()].map((H) => [H.id, H.team, Math.round(H.x), H.y, Math.max(0, H.hp), H.alive ? 1 : 0, H.face, H.angle,
       Math.floor(H.special), H.items.heal, H.items.double, Math.round(H.stamina), H.lastPower,
-      (H.fury ? 1 : 0) | (H.shield ? 2 : 0) | (H.haste ? 4 : 0) | (H.twin ? 8 : 0), Math.round(H.maxStamina),
-      H.alive ? -1 : H.ghostWait, H.gx, H.armed ? 1 : 0, H.gy]),
+      (H.fury ? 1 : 0) | (H.shield ? 2 : 0) | (H.haste ? 4 : 0) | (H.twin ? 8 : 0) | (H.dbl ? 16 : 0), Math.round(H.maxStamina),
+      H.alive ? -1 : H.ghostWait, H.gx, H.armed ? 1 : 0, H.gy, H.bricks, H.done ? 1 : 0]),
   };
 }
 
 module.exports = {
-  createArty, addHero, removeHero, startTurn, walk, jump, fallNow, aim, useItem, fire, haunt, arm, ghostVolley, flood,
+  createArty, addHero, removeHero, startTurn, walk, jump, fallNow, aim, useItem, lock, ready, volley, fire, build, unbuild, doneBuilding, built,
+  haunt, arm, ghostVolley, flood,
   verdict, finish, stateOf, aliveIn, spawnOrb, mountOf,
 };

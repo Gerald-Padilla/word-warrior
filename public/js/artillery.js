@@ -149,9 +149,24 @@
         return;
       }
       const key = `${s.seed}:${s.style}`;
+      const bricks = s.bricks || [];
+      const bkey = bricks.length ? `${bricks.length}:${bricks[bricks.length - 1].join(',')}` : '';
+      const B = A.CASTLE.block;
+      const build = (t) => {
+        for (const [bx, top, team] of bricks) t.brick(bx * B, top, B, 7 + team);
+      };
+      if (key === this.key && !craters && bkey !== this.bkey) {
+        // A castle going up: the ground again, with every block.
+        this.bkey = bkey;
+        this.terrain = new A.Terrain(s.seed, s.style);
+        build(this.terrain);
+        this.paintGround();
+      }
       if (key !== this.key || craters) {
         this.key = key;
+        this.bkey = bkey;
         this.terrain = new A.Terrain(s.seed, s.style);
+        build(this.terrain);
         for (const [x, y, r, grow] of craters || []) {
           if (grow) this.terrain.grow(x, y, r);
           else this.terrain.carve(x, y, r);
@@ -196,11 +211,11 @@
 
     takeHeroes(s) {
       const seen = new Set();
-      for (const [id, team, x, y, hp, alive, face, angle, special, heal, double, stamina, lastPower, buffs, maxStamina, ghostWait, gx, armed, gy] of s.heroes) {
+      for (const [id, team, x, y, hp, alive, face, angle, special, heal, double, stamina, lastPower, buffs, maxStamina, ghostWait, gx, armed, gy, bricks, done] of s.heroes) {
         seen.add(id);
         const h = this.heroes.get(id) || { shownY: y };
         Object.assign(h, { id, team, x, y, hp, alive: Boolean(alive) && y <= MAP.H, face, angle, special, heal, double, stamina, lastPower, buffs: buffs || 0,
-          maxStamina: maxStamina || A.STAMINA, power: 0, ghostWait: ghostWait ?? -1, armed: Boolean(armed) });
+          maxStamina: maxStamina || A.STAMINA, power: 0, ghostWait: ghostWait ?? -1, armed: Boolean(armed), bricks: bricks || 0, done: Boolean(done) });
         // A ghost: where it floats (the phone that moves it keeps its own).
         if (gx !== undefined && !(this.phone && id === this.selfId && h.drifting)) {
           h.gx = gx;
@@ -221,8 +236,13 @@
         Sfx.play('roar');
       }
       const look = this.looks.get(s.active) || {};
-      const mine = this.phone && s.active === this.selfId;
-      this.callout(mine ? 'YOUR TURN!' : `${(look.name || 'HERO').toUpperCase()}'S TURN`, this.colorOf(h));
+      if (s.together && TEAMS[s.team]) {
+        const ours = this.phone && (s.group || []).includes(this.selfId);
+        this.callout(ours ? "YOUR TEAM'S TURN!" : `${TEAMS[s.team].name}' TURN`, TEAMS[s.team].color, ours ? 'Aim, then FIRE to lock in: your team fires together' : 'They all aim at once');
+      } else {
+        const mine = this.phone && s.active === this.selfId;
+        this.callout(mine ? 'YOUR TURN!' : `${(look.name || 'HERO').toUpperCase()}'S TURN`, this.colorOf(h));
+      }
       this.pan = null;
       // Off the last shot's landing spot, over to whoever's up: smoothly, not in a snap.
       if (this.hold) this.easeUntil = performance.now() + 1400;
@@ -325,6 +345,7 @@
       this.pal.cap = (st.cap || ['#d94a4a', '#b83838']).map(rgb);
       this.pal.spot = rgb(st.spot || '#f4e8d8');
       this.pal.stem = (st.stem || ['#eadfc4', '#d2c4a4']).map(rgb);
+      this.pal.bricks = [['#c25a3e', '#a94c33', '#5a2a22'], ['#4f78c2', '#4268ad', '#22304f']].map((l) => l.map(rgb));
       this.pal.hollow = this.pal.dirt[1].map((c) => c * 0.32);
       this.img = this.gctx.createImageData(COLS, ROWS);
       this.redraw(0, 0, COLS - 1, ROWS - 1);
@@ -348,7 +369,13 @@
         const gill = cy + 1 < ROWS && !this.terrain.cells[i + COLS];
         c = gill ? P.cap[1].map((v) => v * 0.6) : hash(cx >> 2, cy >> 2) < 0.2 && d > 0 ? P.spot : P.cap[n < 0.5 ? 0 : 1];
       } else if (kind === 5) c = P.stem[cx % 4 === 0 ? 1 : 0];
-      else if (kind === 6) {
+      else if (kind === 7 || kind === 8) {
+        // A castle block: bricks in its team's color, with mortar between.
+        const row = Math.floor(cy / 3);
+        const mortar = cy % 3 === 0 || (cx + (row % 2) * 3) % 6 === 0;
+        const B = P.bricks[kind - 7];
+        c = mortar ? B[2] : n < 0.5 ? B[0] : B[1];
+      } else if (kind === 6) {
         // A trampoline: a blue mat on a red-and-white frame.
         const mat = cy > 0 && !this.terrain.cells[i - COLS];
         c = mat ? (cx % 4 < 2 ? [74, 96, 224] : [52, 70, 176]) : cx % 4 < 2 ? [255, 90, 77] : [244, 232, 216];
@@ -395,9 +422,12 @@
     onShot(shot) {
       if (!this.terrain) return;
       this.replay = { shot, t0: performance.now(), clock: 0, lag: 0, booms: new Set(), events: new Set(), end: shot.total + 250 };
-      const h = this.heroes.get(shot.id);
-      if (h) Object.assign(h, { angle: shot.angle, face: shot.face, power: 0, lastPower: shot.power });
-      Sfx.play(shot.special ? 'boom' : 'shoot');
+      const shooters = shot.shooters || [shot];
+      for (const sh of shooters) {
+        const h = this.heroes.get(sh.id);
+        if (h) Object.assign(h, { angle: sh.angle, face: sh.face, power: 0, lastPower: sh.power });
+      }
+      Sfx.play(shooters.some((sh) => sh.special) ? 'boom' : 'shoot');
     }
 
     playReplay(pt, dt) {
@@ -533,7 +563,9 @@
     hype(shot) {
       const H = shot.hype;
       if (!H) return;
-      const name = (this.looks.get(shot.id) || {}).name || 'Hero';
+      const nameOf = (id) => (id ? (this.looks.get(id) || {}).name : '');
+      const name = nameOf(H.who || shot.id) || (TEAMS[shot.team] || {}).name || 'Hero';
+      const hotName = nameOf(H.hot || shot.id) || name;
       let main = null;
       if (H.kos >= 3) main = [`${H.kos === 3 ? 'TRIPLE' : 'MEGA'} KO!`, '#ffd23f', 'win'];
       else if (H.kos === 2) main = ['DOUBLE KO!', '#ffd23f', 'win'];
@@ -543,7 +575,7 @@
       else if (H.own && !H.hits) main = ['FRIENDLY FIRE!', '#ff5a4d', 'miss'];
       else if (H.self && !H.hits) main = ['OOPS!', '#ff9ad0', 'miss'];
       else if (H.close) main = ['SO CLOSE!', '#7fd4ff', 'miss'];
-      const hot = H.streak >= 3 ? `${name} is on fire: ${H.streak} hits in a row!` : '';
+      const hot = H.streak >= 3 ? `${hotName} is on fire: ${H.streak} hits in a row!` : '';
       if (main) {
         this.callout(main[0], main[1], hot || name);
         Sfx.play(main[2]);
@@ -598,9 +630,11 @@
     dragToLook() {
       let drag = null;
       let pinch = null;
+      let tap = null;
       const fingers = new Map();
       this.canvas.addEventListener('pointerdown', (e) => {
         fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        tap = fingers.size === 1 ? { x: e.clientX, y: e.clientY, t: performance.now() } : null;
         if (fingers.size === 2) {
           const [a, b] = [...fingers.values()];
           pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, zoom: this.userZoom };
@@ -608,6 +642,11 @@
         } else if (fingers.size === 1) drag = { x: e.clientX, y: e.clientY, cam: this.cam ? { ...this.cam } : null };
       });
       const up = (e) => {
+        if (tap && fingers.size === 1 && e.type === 'pointerup' && performance.now() - tap.t < 500 && this.onTap && this.s) {
+          const r = this.canvas.getBoundingClientRect();
+          this.onTap(((tap.x - r.left) * this.dpr - this.ox) / this.s, ((tap.y - r.top) * this.dpr - this.oy) / this.s);
+        }
+        tap = null;
         fingers.delete(e.pointerId);
         if (fingers.size < 2) pinch = null;
         if (!fingers.size) drag = null;
@@ -620,6 +659,7 @@
       }, { passive: false });
       window.addEventListener('pointermove', (e) => {
         if (fingers.has(e.pointerId)) fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 10) tap = null;
         if (pinch && fingers.size >= 2) {
           const [a, b] = [...fingers.values()];
           this.userZoom = 1;
@@ -708,7 +748,8 @@
       const slow = pt < this.slowUntil ? A.SLOWMO.speed : 1;
       const shells = this.playReplay(pt, dt) || [];
       const s = this.state;
-      const act = s && this.heroes.get(s.active);
+      const meUp = this.phone && s && ((s.group || []).includes(this.selfId) || s.phase === 'build') ? this.heroes.get(this.selfId) : null;
+      const act = s && ((meUp && meUp.alive ? meUp : null) || this.heroes.get(s.active));
       // The view follows the shot; once it lands it stays there (this.hold) until the next turn starts. A
       // knockout zooms in on it; a ghost looking where to drop its bomb (phone) sees under itself.
       let focus;
@@ -737,6 +778,7 @@
       this.drawAbyss(pt);
       this.drawSprings(pt);
       this.drawPortals(pt);
+      this.drawBuild(pt);
       this.drawBolts(pt);
       this.drawOrbs(pt);
       for (const h of this.heroes.values()) this.drawHero(h, pt, dt, s);
@@ -837,6 +879,40 @@
         this.text(`${look.name}${label ? ` · ${label}` : ''}`, X, Y - hh - 6 * this.dpr, this.phone ? 6 : clamp((8 * this.s) / this.dpr, 6, 10), '#e0c8ff');
         ctx.globalAlpha = 1;
       }
+    }
+
+    // Castle building: a dotted line round each side's ground to build on (the middle's nobody's), and, on
+    // your phone, where your next block would drop: a column down to where it lands.
+    drawBuild(pt) {
+      const s = this.state;
+      if (!s || s.phase !== 'build' || !this.terrain || !(this.s > 0)) return;
+      const ctx = this.ctx;
+      const C = A.CASTLE;
+      ctx.globalAlpha = 0.16;
+      ctx.fillStyle = '#1b1426';
+      ctx.fillRect(Math.round(this.X(MAP.W * C.zone)), Math.round(this.Y(0)), Math.round(MAP.W * (1 - 2 * C.zone) * this.s), Math.round(MAP.H * this.s));
+      for (const team of [0, 1]) {
+        const x = team === 0 ? MAP.W * C.zone : MAP.W * (1 - C.zone);
+        ctx.globalAlpha = 0.6;
+        for (let y = 0; y < MAP.H; y += 36) this.block(this.X(x), this.Y(y + 12), Math.max(2, 5 * this.s), TEAMS[team].color);
+      }
+      ctx.globalAlpha = 1;
+      const me = this.phone && this.heroes.get(this.selfId);
+      if (!me || this.buildAt === null || this.buildAt === undefined) return;
+      const top = this.terrain.landing(this.buildAt, C.block);
+      if (top === null) return;
+      const size = C.block * MAP.CELL;
+      const x = this.buildAt * size;
+      const y = top * MAP.CELL;
+      const color = TEAMS[me.team] ? TEAMS[me.team].color : '#ffffff';
+      ctx.globalAlpha = 0.18;
+      ctx.fillStyle = color;
+      ctx.fillRect(Math.round(this.X(x)), Math.round(this.Y(0)), Math.round(size * this.s), Math.round(y * this.s));
+      ctx.globalAlpha = 0.6 + Math.sin(pt / 180) * 0.25;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(2, 3 * this.s);
+      ctx.strokeRect(Math.round(this.X(x)), Math.round(this.Y(y)), Math.round(size * this.s), Math.round(size * this.s));
+      ctx.globalAlpha = 1;
     }
 
     // Trampolines: a blue mat on a red-and-white frame (drawn bigger than the ground cells under it, so it
@@ -1120,7 +1196,9 @@
       const Y = this.Y(hy);
       const u = PX * this.s;
       const team = { color: this.colorOf(h) };
-      const up = s && s.active === h.id && s.phase === 'aim';
+      const group = s && s.group && s.group.length ? s.group : s ? [s.active] : [];
+      const locked = s && s.phase === 'aim' && (s.ready || []).includes(h.id);
+      const up = s && s.phase === 'aim' && group.includes(h.id) && !locked;
       if (!alive) {
         // A gravestone where they fell.
         ctx.fillStyle = '#1b1426';
@@ -1195,6 +1273,10 @@
       const fs = this.phone ? 7 : clamp((10 * this.s) / this.dpr, 7, 12);
       this.text(look.name, X, by - 5 * this.dpr, fs, h.id === this.selfId && this.phone ? '#ffffff' : team.color);
       h.bubbleAt = [X, by - (fs + 8) * this.dpr];
+      if (locked || (s && s.phase === 'build' && h.done)) {
+        this.text(locked ? 'READY!' : 'DONE!', X, by - (fs + 14) * this.dpr, fs, '#8be36b');
+        h.bubbleAt = [X, by - (fs * 2 + 20) * this.dpr];
+      }
       if (up && !at) this.drawAim(h, X, Y, pt);
     }
 
@@ -1492,6 +1574,9 @@
       this.charging = null;
       this.walking = 0;
       this.tilting = 0;
+      this.locked = false; // you've locked in your shot (your team fires once everyone has)
+      this.building = false; // castle: building
+      this.bx = null; // where your next block drops (a column, in blocks)
       this.drift = 0; // a ghost floating left (-1) or right (1)
       this.driftY = 0; // ... and up (-1) or down (1)
       this.sentAim = '';
@@ -1518,6 +1603,19 @@
       hold(this.el.down, () => this.tilt(-1), () => this.tilt(0));
       hold(this.el.fire, () => this.charge(), () => this.release());
       hold(this.el.jump, () => this.jump(), () => {});
+      // Castle building: ◀ ▶ move where your block drops, PLACE drops it, UNDO takes your last one back,
+      // DONE when you're finished. Or tap the field where you want it.
+      for (const [a, f] of [['bleft', () => this.shift(-1)], ['bright', () => this.shift(1)], ['place', () => this.place()], ['undo', () => this.undo()], ['done', () => this.finish()]]) {
+        this.el[a] = q(`[data-a="${a}"]`);
+        if (this.el[a]) this.el[a].addEventListener('click', f);
+      }
+      if (view) {
+        view.onTap = (x) => {
+          if (!this.building || !this.hero) return;
+          this.bx = Math.floor(x / (A.CASTLE.block * MAP.CELL));
+          this.place();
+        };
+      }
       this.el.shot.onclick = () => this.pick('one');
       this.el.shot2.onclick = () => this.pick('two');
       this.el.special.onclick = () => this.pick('special');
@@ -1525,9 +1623,18 @@
       this.el.double.onclick = () => this.item('double');
       const keys = new Set();
       window.addEventListener('keydown', (e) => {
-        if (!(this.mine || this.ghost) || e.repeat || /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || '')) return;
+        if (!(this.mine || this.ghost || this.building) || e.repeat || /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || '')) return;
         const k = e.key.toLowerCase();
         keys.add(k);
+        if (this.building) {
+          if (k === 'arrowleft' || k === 'a') this.shift(-1);
+          else if (k === 'arrowright' || k === 'd') this.shift(1);
+          else if (k === ' ') this.place();
+          else if (k === 'backspace' || k === 'u') this.undo();
+          else return;
+          e.preventDefault();
+          return;
+        }
         if (this.ghost && !['arrowleft', 'a', 'arrowright', 'd', 'arrowup', 'w', 'arrowdown', 's', ' '].includes(k)) return;
         if (k === 'arrowleft' || k === 'a') this.walk(-1);
         else if (k === 'arrowright' || k === 'd') this.walk(1);
@@ -1565,7 +1672,13 @@
     sync(state, you) {
       const was = this.mine;
       const h = state && this.view.heroes.get(you);
-      this.mine = Boolean(state && state.phase === 'aim' && state.active === you && h && h.alive);
+      const group = (state && state.group && state.group.length ? state.group : state ? [state.active] : []);
+      const ready = (state && state.ready) || [];
+      this.mine = Boolean(state && state.phase === 'aim' && group.includes(you) && h && h.alive && !ready.includes(you));
+      this.locked = Boolean(state && state.phase === 'aim' && ready.includes(you));
+      const building = Boolean(state && state.phase === 'build' && h);
+      if (!building) this.bx = null;
+      this.building = building;
       this.ghost = Boolean(state && state.phase !== 'over' && h && !h.alive && h.ghostWait >= 0);
       if (!this.ghost) this.drift = this.driftY = 0;
       this.hero = h || null;
@@ -1709,11 +1822,56 @@
         if (res && res.ok) return;
         // Not fired (still landing from a jump, say): your turn goes on.
         const s = this.state;
-        this.mine = Boolean(s && s.phase === 'aim' && this.hero && s.active === this.hero.id && this.hero.alive);
+        this.mine = Boolean(s && s.phase === 'aim' && this.hero && (s.group || [s.active]).includes(this.hero.id) && this.hero.alive && !(s.ready || []).includes(this.hero.id));
         this.render();
       });
       this.mine = false;
       this.render();
+    }
+
+    // ---- castle building ----
+    // Your side's columns (in blocks).
+    sideOf() {
+      const C = A.CASTLE;
+      const n = Math.floor(MAP.W / (C.block * MAP.CELL));
+      const zone = Math.floor(n * C.zone);
+      return this.hero && this.hero.team === 1 ? [n - zone, n - 1] : [0, zone - 1];
+    }
+
+    shift(d) {
+      if (!this.building || !this.hero || this.hero.done) return;
+      const [lo, hi] = this.sideOf();
+      this.bx = clamp((this.bx ?? lo) + d, lo, hi);
+      this.render();
+    }
+
+    place() {
+      const h = this.hero;
+      if (!this.building || !h || h.done || this.placing || this.bx === null) return;
+      this.placing = true;
+      this.send('arty:build', { bx: this.bx }, (res) => {
+        this.placing = false;
+        if (res && res.ok) {
+          Sfx.play('emote');
+          if (navigator.vibrate) navigator.vibrate(20);
+        } else if (performance.now() - (this.nopeAt || 0) > 1500) {
+          this.nopeAt = performance.now();
+          const [lo, hi] = this.sideOf();
+          const why = this.bx < lo || this.bx > hi ? 'Build on your own side' : (h.bricks || 0) >= A.CASTLE.per ? 'No blocks left' : 'Not on a hero, and not too high';
+          this.view.callout("CAN'T BUILD THERE", '#ff5a4d', why);
+        }
+        this.render();
+      });
+    }
+
+    undo() {
+      if (!this.building || !this.hero || this.hero.done) return;
+      this.send('arty:unbuild', {}, () => this.render());
+    }
+
+    finish() {
+      if (!this.building || !this.hero) return;
+      this.send('arty:done', { done: !this.hero.done }, () => this.render());
     }
 
     pick(shot) {
@@ -1775,6 +1933,23 @@
       const h = this.hero;
       this.root.classList.toggle('mine', this.mine);
       this.root.classList.toggle('ghost', this.ghost);
+      this.root.classList.toggle('build', this.building);
+      if (this.building && h && this.bx === null) {
+        // Start just in front of your hero.
+        const [lo, hi] = this.sideOf();
+        this.bx = clamp(Math.floor((h.x + (h.face || 1) * 70) / (A.CASTLE.block * MAP.CELL)), lo, hi);
+      }
+      this.view.buildAt = this.building ? this.bx : null;
+      if (E.place) {
+        const left = h ? A.CASTLE.per - (h.bricks || 0) : 0;
+        const off = !this.building || !h || h.done;
+        E.place.disabled = off || left <= 0;
+        E.place.querySelector('small').textContent = `${left} LEFT`;
+        E.undo.disabled = off || !h.bricks;
+        E.bleft.disabled = E.bright.disabled = off;
+        E.done.disabled = !this.building || !h;
+        E.done.textContent = h && h.done ? 'BUILD MORE' : 'DONE';
+      }
       const air = performance.now() < this.airUntil;
       for (const b of [E.left, E.right, E.up, E.down, E.fire, E.shot, E.shot2, E.special, E.heal, E.double, E.jump]) b.disabled = !this.mine;
       E.fire.disabled = !this.mine || air;
@@ -1803,8 +1978,8 @@
       E.special.disabled = !this.mine || !ready;
       E.special.querySelector('small').textContent = !this.state || !this.state.specials ? 'OFF' : ready ? 'READY!' : `${h ? h.special : 0}%`;
       E.heal.disabled = !this.mine || !h || !h.heal;
-      E.double.disabled = !this.mine || !h || !h.double || (this.state && this.state.double);
-      E.double.classList.toggle('on', Boolean(this.mine && this.state && this.state.double));
+      E.double.disabled = !this.mine || !h || !h.double || Boolean(h.buffs & 16);
+      E.double.classList.toggle('on', Boolean(this.mine && h && h.buffs & 16));
       E.fire.classList.toggle('charging', Boolean(this.charging));
     }
   }

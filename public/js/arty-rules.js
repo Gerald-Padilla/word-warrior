@@ -63,6 +63,17 @@
   // Where a ghost can be: anywhere on the map, not right at its edges.
   const ghostAt = (x, y) => [Math.round(Math.max(40, Math.min(MAP.W - 40, x))), Math.round(Math.max(GHOST.top, Math.min(GHOST.bottom, y)))];
 
+  // Team turns: in a team battle the whole team aims at once. Each hero locks in their shot (FIRE), and once
+  // everyone on the team is ready (or the clock runs out) they all fire together, `gap` ms apart. Sudden
+  // death comes after `turns` team turns, and a team gets `ms` more than a hero alone to aim.
+  const TOGETHER = { turns: { full: 10, one: 6 }, ms: 5000, gap: 150 };
+
+  // Castle: before the battle, every hero builds: `per` blocks each (`block` cells square), dropped where
+  // they tap on their own side of the field (`zone` of its width) to land on whatever's under them, no
+  // higher than `top`. `ms` to build (everyone can say they're done sooner). Blasts dig into blocks less
+  // deep: only within `tough` of their size.
+  const CASTLE = { ms: 45000, per: 16, block: 6, zone: 0.42, top: 300, tough: 0.55 };
+
   // Trampolines (on the free-for-all battlefields, on the floor or over the drop): step onto one (or jump
   // onto it, or JUMP while on it) and it throws you up onto the nearest perch the way you're going (any
   // perch if there's none that way, or straight up and down again if it can't reach one). Free: no walk
@@ -192,16 +203,16 @@
   // Battlefields: how the ground is shaped, and its colors. Each is made from a seed, so every game on
   // one looks a little different.
   const STYLES = [
-    { key: 'hills', name: 'ROLLING HILLS', sky: ['#3d7fd6', '#7dbbf0', '#c4e6f7'], grass: '#4fa865', dirt: ['#8b5a2b', '#7a4e25'], rock: '#5a5073' },
-    { key: 'towers', name: 'TWIN TOWERS', sky: ['#24163f', '#a83f5c', '#f7a04a'], grass: '#3f8f4a', dirt: ['#6b4422', '#5c3a1e'], rock: '#4a3f63' },
+    { key: 'hills', castle: true, name: 'ROLLING HILLS', sky: ['#3d7fd6', '#7dbbf0', '#c4e6f7'], grass: '#4fa865', dirt: ['#8b5a2b', '#7a4e25'], rock: '#5a5073' },
+    { key: 'towers', castle: true, name: 'TWIN TOWERS', sky: ['#24163f', '#a83f5c', '#f7a04a'], grass: '#3f8f4a', dirt: ['#6b4422', '#5c3a1e'], rock: '#4a3f63' },
     { key: 'islands', name: 'SKY ISLANDS', sky: ['#5ba8e8', '#a8d8f8', '#e8f6ff'], grass: '#6fd34f', dirt: ['#9a6a3a', '#8b5a2b'], rock: '#6e6488' },
-    { key: 'canyon', name: 'RED CANYON', sky: ['#c4481a', '#f08040', '#ffd08a'], grass: '#c9a66b', dirt: ['#b5532a', '#9a4422'], rock: '#7a3a1e' },
-    { key: 'peak', name: 'THE GREAT PEAK', sky: ['#1e2a4a', '#4a5a8a', '#9ab0d8'], grass: '#e8f0f8', dirt: ['#6e6488', '#5a5073'], rock: '#3a3452' },
+    { key: 'canyon', castle: true, name: 'RED CANYON', sky: ['#c4481a', '#f08040', '#ffd08a'], grass: '#c9a66b', dirt: ['#b5532a', '#9a4422'], rock: '#7a3a1e' },
+    { key: 'peak', castle: true, name: 'THE GREAT PEAK', sky: ['#1e2a4a', '#4a5a8a', '#9ab0d8'], grass: '#e8f0f8', dirt: ['#6e6488', '#5a5073'], rock: '#3a3452' },
     { key: 'bridge', name: 'BROKEN BRIDGE', sky: ['#2a1e4a', '#6a4a8a', '#e0a0a0'], grass: '#5fae4a', dirt: ['#7a5a3a', '#6b4a2e'], rock: '#4a4060' },
-    { key: 'ziggurat', name: 'THE ZIGGURAT', sky: ['#4aa3df', '#9ad0ef', '#f5e6c8'], grass: '#e0c27a', dirt: ['#c9a66b', '#b8945a'], rock: '#8a6a3a' },
-    { key: 'hollow', name: 'HOLLOW HILLS', sky: ['#0e1630', '#23305a', '#46508a'], grass: '#3f8f4a', dirt: ['#5c4a3a', '#4a3a2a'], rock: '#2e2a40' },
+    { key: 'ziggurat', castle: true, name: 'THE ZIGGURAT', sky: ['#4aa3df', '#9ad0ef', '#f5e6c8'], grass: '#e0c27a', dirt: ['#c9a66b', '#b8945a'], rock: '#8a6a3a' },
+    { key: 'hollow', castle: true, name: 'HOLLOW HILLS', sky: ['#0e1630', '#23305a', '#46508a'], grass: '#3f8f4a', dirt: ['#5c4a3a', '#4a3a2a'], rock: '#2e2a40' },
     { key: 'sawtooth', name: 'SAWTOOTH RIDGE', sky: ['#7fb0e0', '#c0dcf0', '#ffffff'], grass: '#f4f8fc', dirt: ['#8a96b8', '#7a86a8'], rock: '#4a5070' },
-    { key: 'craters', name: 'CRATER FIELD', sky: ['#2a0e1e', '#5e1e2e', '#a04a3a'], grass: '#8a6a5a', dirt: ['#4a3a3a', '#3e3030'], rock: '#2a2020' },
+    { key: 'craters', castle: true, name: 'CRATER FIELD', sky: ['#2a0e1e', '#5e1e2e', '#a04a3a'], grass: '#8a6a5a', dirt: ['#4a3a3a', '#3e3030'], rock: '#2a2020' },
     // Free for all only: no two sides, but perches at all heights, one for every hero.
     { key: 'pillars', ffa: true, back: 'mesas', name: 'STONE PILLARS', sky: ['#24506e', '#5a9ab0', '#f4c890'], grass: '#9bbf5a', dirt: ['#b0703c', '#9a5f30'], rock: '#6a3e2a' },
     { key: 'mushrooms', ffa: true, back: 'shrooms', name: 'MUSHROOM GROVE', sky: ['#0c1e30', '#1c4654', '#4a9a84'], grass: '#7fd06a', dirt: ['#5a3e5e', '#4a324e'], rock: '#2e2238', cap: ['#d94a4a', '#b83838'], spot: '#f4e8d8', stem: ['#eadfc4', '#d2c4a4'] },
@@ -209,8 +220,10 @@
     { key: 'drift', ffa: true, back: 'isles', name: 'DRIFTING ISLES', sky: ['#38286a', '#c06a9a', '#ffd0a0'], grass: '#8ee06a', dirt: ['#8a6a7a', '#7a5a6a'], rock: '#4a3a5a' },
     { key: 'ruins', ffa: true, back: 'towers', name: 'THE OLD RUINS', sky: ['#22324a', '#4e6a84', '#c8b89a'], grass: '#6aa84f', dirt: ['#6b5a44', '#5c4c38'], rock: '#3e3a44' },
   ];
-  // The battlefields a battle can be on: team battles get the first ten, free for all the rest.
+  // The battlefields a battle can be on: team battles get the first ten, free for all the rest, and a castle
+  // battle the team ones with ground all the way across (good for building on).
   const stylesFor = (ffa) => STYLES.map((s, i) => i).filter((i) => Boolean(STYLES[i].ffa) === Boolean(ffa));
+  const castleStyles = () => STYLES.map((s, i) => i).filter((i) => STYLES[i].castle);
 
   // Repeatable random numbers (mulberry32).
   function seeded(seed) {
@@ -224,7 +237,8 @@
   }
 
   // Ground cells: 0 air, 1 earth, 2 stone (towers), 3 earth grown by a Druid, 4 a mushroom's cap, 5 its
-  // stem, 6 a trampoline (nothing blows it up). `depth`: how far each cell is below the surface it was made with (for its color).
+  // stem, 6 a trampoline (nothing blows it up), 7 and 8 a castle block (red team's, blue team's: blasts dig
+  // into them less deep). `depth`: how far each cell is below the surface it was made with (for its color).
   class Terrain {
     constructor(seed, style) {
       this.seed = seed;
@@ -690,6 +704,39 @@
       });
     }
 
+    // A castle block: a square of `size` cells from (cx0, cy0), filling only air. And taking one away.
+    brick(cx0, cy0, size, kind) {
+      for (let cy = Math.max(0, cy0); cy < Math.min(ROWS, cy0 + size); cy++) {
+        for (let cx = Math.max(0, cx0); cx < Math.min(COLS, cx0 + size); cx++) {
+          const i = cy * COLS + cx;
+          if (this.cells[i]) continue;
+          this.cells[i] = kind;
+          this.depth[i] = 0;
+        }
+      }
+    }
+
+    unbrick(cx0, cy0, size) {
+      for (let cy = Math.max(0, cy0); cy < Math.min(ROWS, cy0 + size); cy++) {
+        for (let cx = Math.max(0, cx0); cx < Math.min(COLS, cx0 + size); cx++) {
+          const i = cy * COLS + cx;
+          if (this.cells[i] === 7 || this.cells[i] === 8) this.cells[i] = 0;
+        }
+      }
+    }
+
+    // Where a block dropped on column `bx` (in blocks) lands: the row its top would be at, on whatever's
+    // highest under it. null: nothing under it.
+    landing(bx, size) {
+      let top = ROWS;
+      for (let cx = bx * size; cx < (bx + 1) * size && cx < COLS; cx++) {
+        let cy = 0;
+        while (cy < ROWS && !this.cells[cy * COLS + cx]) cy++;
+        top = Math.min(top, cy);
+      }
+      return top >= ROWS ? null : top - size;
+    }
+
     // What's at (x, y), in units: a cell kind (0 air, also off the map).
     kind(x, y) {
       const cx = Math.floor(x / MAP.CELL);
@@ -730,7 +777,9 @@
           if (dx * dx + dy * dy > r2) continue;
           const i = cy * COLS + cx;
           if (kind === 0) {
-            if (this.cells[i] !== 6) this.cells[i] = 0;
+            const c = this.cells[i];
+            if (c === 6 || ((c === 7 || c === 8) && dx * dx + dy * dy > r2 * CASTLE.tough * CASTLE.tough)) continue;
+            this.cells[i] = 0;
           }
           else if (!this.cells[i]) {
             this.cells[i] = kind;
@@ -880,7 +929,7 @@
   const Arty = {
     MAP, COLS, ROWS, GRAVITY, MAX_SPEED, WIND_ACCEL, HERO_R, HERO_MID, CLIMB, WALK_SPEED, STAMINA, HP, ANGLE_MIN, ANGLE_MAX,
     CHARGE_MS, KO_POINTS, WIN_POINTS, SUDDEN_STEP, SUDDEN_MAX, LAST_TURN, SPECIAL_MAX, SPECIAL_PER_DMG, SPECIAL_PER_HURT, SPECIAL_PER_TURN, SHOW_MS, TURNS, LEVELS,
-    SHOTS, ITEMS, STYLES, stylesFor, JUMP, MOUNTS, ORB, ORBS, GHOST, SPRING, PORTAL, WATER, SLOWMO, SLOWMO_EXTRA, FFA_WIN_POINTS, ghostY, ghostAt, Terrain, seeded, launch, fly, hop, PATH_MS,
+    SHOTS, ITEMS, STYLES, stylesFor, castleStyles, TOGETHER, CASTLE, JUMP, MOUNTS, ORB, ORBS, GHOST, SPRING, PORTAL, WATER, SLOWMO, SLOWMO_EXTRA, FFA_WIN_POINTS, ghostY, ghostAt, Terrain, seeded, launch, fly, hop, PATH_MS,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Arty;
   else root.Arty = Arty;

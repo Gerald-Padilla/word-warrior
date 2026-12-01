@@ -415,7 +415,11 @@
   socket.on('arty:flood', (f) => artyView.onFlood(f));
   socket.on('arty:shot', (shot) => artyView.onShot(shot));
   socket.on('arty:fell', ({ id }) => artyView.fell(id));
-  socket.on('arty:pass', ({ id }) => artyView.callout('TIME UP!', '#ff5a4d', `${nameOf(id)} lost the turn`));
+  socket.on('arty:pass', ({ id, team }) => artyView.callout('TIME UP!', '#ff5a4d', team !== null && team !== undefined ? `${TEAMS[team].name}' turn is over` : `${nameOf(id)} lost the turn`));
+  socket.on('arty:built', () => {
+    artyView.callout('TO BATTLE!', '#ffd23f', 'The castles are built');
+    Sfx.play('go');
+  });
   socket.on('arty:item', ({ id, item }) => {
     artyView.callout(item === 'heal' ? 'HEAL!' : 'DOUBLE SHOT!', '#8be36b', nameOf(id));
     Sfx.play(item === 'heal' ? 'award' : 'streak');
@@ -511,7 +515,10 @@
   // Lobby tile. Team battle: click moves the hero to the other team. Free for all: click removes them.
   // The X always removes.
   // Played in two teams: team battle, and artillery unless it's a free for all.
-  const teamsNow = () => mode === 'teams' || (mode === 'artillery' && !options.artyFfa);
+  // Artillery, and Castle (artillery after a building phase). Free for all is artillery's alone.
+  const artyMode = () => mode === 'artillery' || mode === 'castle';
+  const artyFfaOn = () => mode === 'artillery' && Boolean(options.artyFfa);
+  const teamsNow = () => mode === 'teams' || (artyMode() && !artyFfaOn());
 
   function heroTile(p) {
     const teamsOn = teamsNow();
@@ -552,12 +559,12 @@
     } else {
       for (const p of players) roster.append(heroTile(p));
     }
-    const enough = players.length >= (teamsOn || mode === 'draw' || mode === 'artillery' ? 2 : 1);
-    const teamWord = mode === 'artillery' ? 'An artillery battle' : 'A team battle';
+    const enough = players.length >= (teamsOn || mode === 'draw' || artyMode() ? 2 : 1);
+    const teamWord = mode === 'castle' ? 'A castle battle' : artyMode() ? 'An artillery battle' : 'A team battle';
     $('#btnStart').disabled = !enough;
     show('#btnShuffle', teamsOn && players.length > 1);
-    if ((teamsOn || mode === 'artillery') && players.length && !enough) $('#startHint').textContent = `${teamWord} needs at least 2 heroes.`;
-    else if (mode === 'artillery' && enough && !teamsOn) $('#startHint').textContent = `${players.length} heroes, every one for themselves. Last one standing wins!`;
+    if ((teamsOn || artyMode()) && players.length && !enough) $('#startHint').textContent = `${teamWord} needs at least 2 heroes.`;
+    else if (artyMode() && enough && !teamsOn) $('#startHint').textContent = `${players.length} heroes, every one for themselves. Last one standing wins!`;
     else if (mode === 'draw' && players.length && !enough) $('#startHint').textContent = 'A draw battle needs at least 2 heroes: one draws, the rest guess.';
     else if (mode === 'draw' && enough) {
       $('#startHint').textContent = `${players.length} heroes ready. Each one draws ${rounds.length === 1 ? 'once' : `${rounds.length} times`}; the rest guess on their phones.`;
@@ -761,7 +768,7 @@
     const teamsOn = mode === 'teams';
     const drawOn = mode === 'draw';
     const brawlOn = mode === 'brawl';
-    const artyOn = mode === 'artillery';
+    const artyOn = artyMode();
     const arenaUp = brawlOn && fighting;
     const fieldUp = artyOn && fighting;
     show('#brawlCanvas', arenaUp);
@@ -774,7 +781,7 @@
       b.classList.toggle('on', b.dataset.mode === mode);
       b.title = b.querySelector('small').textContent;
       if (b.dataset.mode === mode) {
-        $('#modeInfo').textContent = mode === 'artillery' && options.artyFfa ? 'Every hero for themselves, taking turns: last one standing wins'
+        $('#modeInfo').textContent = artyFfaOn() ? 'Every hero for themselves, taking turns: last one standing wins'
           : b.querySelector('small').textContent;
       }
     }
@@ -783,7 +790,7 @@
     show('#lobby', st === 'lobby');
     show('#hud', fighting || st === 'intermission');
     show('#teamBar', Boolean(teams) && (fighting || st === 'intermission'));
-    $('#teamBar').classList.toggle('no-fx', mode === 'artillery');
+    $('#teamBar').classList.toggle('no-fx', artyMode());
     show('#board', fighting && !teamsOn && !drawOn && !artyOn);
     show('#drawStage', drawOn && st === 'playing' && Boolean(draw));
     show('#banner', st === 'countdown');
@@ -807,7 +814,7 @@
         + `Everyone else guesses! ${Math.round((r.time || 80000) / 1000)} seconds a drawing.`;
       renderDraw();
     } else if (r && artyOn) {
-      const ffa = Boolean(options.artyFfa);
+      const ffa = artyFfaOn();
       $('#bRound').textContent = ffa ? 'ARTILLERY · FREE FOR ALL' : 'ARTILLERY';
       $('#bDiff').textContent = `LAST ${ffa ? 'HERO' : 'TEAM'} STANDING · ${Math.round(r.time / 1000)}s TO AIM`;
       $('#bDiff').className = 'b-diff d-hard';
@@ -908,20 +915,23 @@
   // Duel: how to play, on the big screen for everyone in the room to read before the fight.
   function renderHowTo() {
     const box = $('#howTo');
-    const on = mode === 'brawl' || mode === 'artillery';
+    const on = mode === 'brawl' || artyMode();
     show('#howTo', on);
-    const key = `${mode}${mode === 'artillery' && options.artyFfa ? ':ffa' : ''}`;
+    const key = `${mode}${artyFfaOn() ? ':ffa' : ''}:2`;
     if (!on || box.dataset.mode === key) return;
     box.dataset.mode = key;
     box.innerHTML = '';
-    const tips = mode === 'artillery' ? [
-      options.artyFfa ? ['MOVE', 'Walk and JUMP. Trampolines throw you up onto a perch; walk into a portal to come out of its twin']
+    const castle = mode === 'castle';
+    const tips = artyMode() ? [
+      castle ? ['BUILD', `First, ${AR.CASTLE.per} blocks each: tap your side of the field to drop one, then DONE`] : null,
+      artyFfaOn() ? ['MOVE', 'Walk and JUMP. Trampolines throw you up onto a perch; walk into a portal to come out of its twin']
         : ['MOVE', 'On your turn, ◀ ▶ walk a little and JUMP out of holes (PC: arrows, J). Each pet moves its own way'],
-      ['AIM', '▲ ▼ set the angle. The wind changes every turn and bends your shot: check the arrow'],
-      ['FIRE', 'Hold FIRE to charge the power, let go to shoot (PC: Space)'],
+      castle ? null : ['AIM', '▲ ▼ set the angle. The wind changes every turn and bends your shot: check the arrow'],
+      artyFfaOn() ? ['FIRE', 'Hold FIRE to charge the power, let go to shoot (PC: Space)']
+        : ['FIRE', 'Your whole team aims at once: hold FIRE to lock in your shot, and you all fire together'],
       ['SHOTS', 'Two shots, a special, HEAL and DOUBLE. Shoot the bubbles over the middle for power-ups'],
       ['GHOSTS', 'Knocked out? Float anywhere over the field and drop a ghost bomb every few turns'],
-      ['WIN', `${options.artyFfa ? 'Last hero standing wins' : 'Wipe out the other team'}. From turn ${(rounds[0] || {}).turns || AR.TURNS.full}, sudden death: the water rises`],
+      ['WIN', `${artyFfaOn() ? 'Last hero standing wins' : 'Wipe out the other team'}. From turn ${(rounds[0] || {}).turns || AR.TURNS.full}, sudden death: the water rises`],
     ] : [
       ['MOVE', 'Left thumb: drag on the left half (PC: WASD)'],
       ['ATTACK', 'Right thumb: hold to attack, drag to aim (PC: mouse)'],
@@ -930,7 +940,7 @@
       ['POWER-UPS', 'Walk over them. Shoot kegs to blow them up'],
       ['POINTS', `KO +${BR.KO_POINTS} · monsters +${BR.MONSTERS.slime.pts} to +${BR.MONSTERS.golem.pts} · back in ${BR.RESPAWN_MS / 1000}s`],
     ];
-    for (const [title, text] of tips) box.append(el('div', {}, [title, el('small', { text })]));
+    for (const [title, text] of tips.filter(Boolean)) box.append(el('div', {}, [title, el('small', { text })]));
   }
 
   function renderRoundChips() {
@@ -952,13 +962,18 @@
       ]));
       return;
     }
-    if (mode === 'artillery') {
+    if (artyMode()) {
       const r = rounds[0] || {};
       const lv = AR.LEVELS[options.level] || AR.LEVELS.normal;
-      const ffa = Boolean(options.artyFfa);
+      const ffa = artyFfaOn();
+      if (mode === 'castle') {
+        box.append(el('div', { class: 'round-chip easy' }, [
+          'FIRST: BUILD YOUR CASTLES', el('small', { text: `${Math.round(AR.CASTLE.ms / 1000)} seconds · ${AR.CASTLE.per} blocks each, on your own side` }),
+        ]));
+      }
       box.append(el('div', { class: 'round-chip hard' }, [
         ffa ? 'LAST HERO STANDING' : 'LAST TEAM STANDING',
-        el('small', { text: `${Math.round(lv.turnMs / 1000)} seconds to aim · ${ffa ? 'every hero for themselves' : 'teams take turns'} · wind up to ${lv.wind}` }),
+        el('small', { text: `${Math.round((lv.turnMs + (ffa ? 0 : AR.TOGETHER.ms)) / 1000)} seconds to aim · ${ffa ? 'every hero for themselves' : 'each team aims and fires together'} · wind up to ${lv.wind}` }),
       ]));
       box.append(el('div', { class: 'round-chip medium' }, [
         `SUDDEN DEATH FROM TURN ${r.turns || AR.TURNS.full}`, el('small', { text: `Then the water rises and shots hit harder every turn, until ${ffa ? 'one hero is left' : 'a team falls'}` }),
@@ -1018,7 +1033,7 @@
     chat = chat.concat(m).slice(-30);
     renderChat(m.id);
     // An artillery battle: over the speaker's hero, and in the list at the bottom of the field.
-    if (mode === 'artillery' && ['countdown', 'playing'].includes(state.state)) {
+    if (artyMode() && ['countdown', 'playing'].includes(state.state)) {
       artyView.say(m);
       Sfx.play('emote');
       return;
@@ -1065,8 +1080,8 @@
     const offInArty = ['streaks', 'specials', 'boss', 'perks'];
     for (const k of ['streaks', 'specials', 'boss', 'perks', 'skills']) {
       const b = $(`.opt[data-opt="${k}"]`);
-      b.classList.toggle('hidden', mode === 'draw' || (mode === 'brawl' && offInDuel.includes(k)) || (mode === 'artillery' && offInArty.includes(k)));
-      if (mode === 'artillery' && k === 'skills') {
+      b.classList.toggle('hidden', mode === 'draw' || (mode === 'brawl' && offInDuel.includes(k)) || (artyMode() && offInArty.includes(k)));
+      if (artyMode() && k === 'skills') {
         b.title = 'Special shots: each class has one; it charges as you hit and get hit.';
         b.classList.remove('na');
         continue;
@@ -1089,17 +1104,17 @@
       b.title = 'Not in a draw battle: everyone just draws and guesses.';
     }
     // A battle royale is one battle that keeps going, so it has no game length to pick.
-    $('#btnWords').classList.toggle('hidden', mode === 'brawl' || mode === 'artillery');
+    $('#btnWords').classList.toggle('hidden', mode === 'brawl' || artyMode());
     const seg = $('#segLength');
     seg.classList.toggle('na', mode === 'royale');
     seg.title = mode === 'royale' ? 'A battle royale has no rounds: it goes on until one hero is left.'
       : mode === 'brawl' ? 'A full duel is a 4-minute fight (with the Dragon King at the end); one round is 2 minutes.'
-        : mode === 'artillery' ? `The battle goes on until a team is wiped out. Sudden death (harder hits every turn) starts at turn ${AR.TURNS.full} in a full game, ${AR.TURNS.one} in one round.`
+        : artyMode() ? `The battle goes on until a team is wiped out. Sudden death (harder hits every turn) starts at turn ${(artyFfaOn() ? AR.TURNS : AR.TOGETHER.turns).full} in a full game, ${(artyFfaOn() ? AR.TURNS : AR.TOGETHER.turns).one} in one round.`
       : mode === 'draw' ? 'A full game: everyone draws twice. One round: everyone draws once.'
         : 'A full game climbs from easy to hard; one round plays just the round that matches the difficulty';
     $('#segLevel').title = mode === 'draw' ? 'How long each drawing lasts: easy 100 seconds, normal 80, hard 60'
       : mode === 'brawl' ? 'Easy: fewer monsters, softer hits. Hard: more of them, hitting harder'
-        : mode === 'artillery' ? 'Easy: light wind, 25 seconds to aim. Hard: strong wind, 15 seconds'
+        : artyMode() ? `Easy: light wind, ${(AR.LEVELS.easy.turnMs + (artyFfaOn() ? 0 : AR.TOGETHER.ms)) / 1000} seconds to aim. Hard: strong wind, ${(AR.LEVELS.hard.turnMs + (artyFfaOn() ? 0 : AR.TOGETHER.ms)) / 1000} seconds`
       : 'Easy: words fall slower and come less often. Hard: faster and more at once';
     $('#wordCount').textContent = options.wordCount || 0;
     $('#musicState').textContent = Music.on ? 'ON' : 'OFF';
@@ -1235,7 +1250,7 @@
         rec ? el('div', { class: 'rec blink', text: rec.rank === 1 ? 'NEW HIGH SCORE!' : `HALL OF FAME #${rec.rank}` }) : null,
         el('div', { class: 'sc', text: `${p.score} PTS` }),
         el('div', { class: 'ko', text: ry ? (p.out ? `${p.kills} SLAIN · OUT` : `${p.kills} SLAIN · ${p.hp} HP LEFT`)
-          : mode === 'draw' ? `${p.kills} GUESSED` : mode === 'brawl' ? `${p.kills} KO · ${p.slain || 0} SLAIN` : mode === 'artillery' ? `${p.kills} KO`
+          : mode === 'draw' ? `${p.kills} GUESSED` : mode === 'brawl' ? `${p.kills} KO · ${p.slain || 0} SLAIN` : artyMode() ? `${p.kills} KO`
             : `${p.kills} ${tb ? 'WORDS' : 'MONSTERS SLAIN'}` }),
         el('div', { class: 'block', text: idx + 1 }),
       ]);
@@ -1316,7 +1331,7 @@
       drawHud();
       return;
     }
-    if (mode === 'artillery' && r && (state.state === 'playing' || state.state === 'countdown')) {
+    if (artyMode() && r && (state.state === 'playing' || state.state === 'countdown')) {
       artyHud();
       return;
     }
@@ -1374,14 +1389,29 @@
   function artyHud() {
     const A = arty;
     const st = A ? AR.STYLES[A.style] : null;
-    $('#hudRound').textContent = `ARTILLERY${st ? ` · ${st.name}` : ''}`;
-    const aiming = A && A.phase === 'aim';
+    $('#hudRound').textContent = `${mode === 'castle' ? 'CASTLE' : 'ARTILLERY'}${st ? ` · ${st.name}` : ''}`;
+    const building = A && A.phase === 'build';
+    const aiming = A && (A.phase === 'aim' || building);
     const left = aiming ? Math.max(0, A.endsAt - now()) : 0;
-    $('#timeFill').style.width = `${aiming ? Math.min(100, (100 * left) / A.turnMs) : A && A.phase === 'fly' ? 0 : 100}%`;
+    const span = building ? AR.CASTLE.ms : A ? A.turnMs : 1;
+    $('#timeFill').style.width = `${aiming ? Math.min(100, (100 * left) / span) : A && A.phase === 'fly' ? 0 : 100}%`;
     $('#timeFill').classList.toggle('low', aiming && left < 5000);
-    $('#timeText').textContent = aiming ? `0:${String(Math.ceil(left / 1000)).padStart(2, '0')}` : '';
+    $('#timeText').textContent = aiming ? `${Math.floor(left / 60000)}:${String(Math.ceil(left / 1000) % 60).padStart(2, '0')}` : '';
     let line = 'Get ready!';
-    if (A && A.active) {
+    if (building) {
+      // Castle: both sides building, and how many blocks each has up.
+      const count = [0, 0];
+      for (const b of A.bricks || []) count[b[2]] += 1;
+      const done = A.heroes.filter((h) => h[20]).length;
+      line = `BUILD YOUR CASTLES! · ${TEAMS[0].short} ${count[0]} blocks · ${TEAMS[1].short} ${count[1]} blocks · ${done}/${A.heroes.length} done`;
+    } else if (A && A.active && A.together && (A.group || []).length) {
+      // A team's turn: everyone on it aims at once.
+      const t = TEAMS[A.team];
+      const ready = `${(A.ready || []).length}/${A.group.length} ready`;
+      const what = A.phase === 'aim' ? `${t.name} are aiming · ${ready}` : A.phase === 'fly' ? `${t.name} fired!` : A.phase === 'pass' ? `${t.name} ran out of time` : '';
+      const sd = A.boost > 1 ? ` · SUDDEN DEATH x${A.boost}` : ` · sudden death at ${A.turns}`;
+      line = `TURN ${A.turn}${sd} · ${what} · WIND ${A.wind > 0 ? '▶' : A.wind < 0 ? '◀' : ''}${Math.abs(A.wind)}`;
+    } else if (A && A.active) {
       const p = players.find((x) => x.id === A.active);
       const who = A.ffa ? (p ? p.name : 'Someone') : `${p ? p.name : 'Someone'} (${TEAMS[A.team].short})`;
       line = A.phase === 'aim' ? `${who} is aiming` : A.phase === 'fly' ? `${who} fired!` : A.phase === 'pass' ? `${who} ran out of time` : '';
