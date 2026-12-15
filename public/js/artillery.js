@@ -351,6 +351,24 @@
       this.redraw(0, 0, COLS - 1, ROWS - 1);
     }
 
+    // A little picture of a battlefield (for picking one): its sky and its ground, as one game's might look.
+    static preview(style, seed = 7) {
+      const v = Object.create(ArtyView.prototype);
+      v.terrain = new A.Terrain(seed, style);
+      v.paintGround();
+      const c = document.createElement('canvas');
+      c.width = COLS / 2;
+      c.height = ROWS / 2;
+      const ctx = c.getContext('2d');
+      const sky = ctx.createLinearGradient(0, 0, 0, c.height);
+      const { sky: colors } = A.STYLES[style];
+      colors.forEach((color, i) => sky.addColorStop(i / (colors.length - 1), color));
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(v.ground, 0, 0, c.width, c.height);
+      return c;
+    }
+
     cellColor(cx, cy) {
       const i = cy * COLS + cx;
       const kind = this.terrain.cells[i];
@@ -769,6 +787,7 @@
       if (!zoomed && this.zoomOn && this.zoom < 1.02) this.zoomOn = null;
       if (this.zoomOn && !zoomed) focus = this.zoomOn; // easing back out where it zoomed in
       this.camera(focus, dt);
+      if (!(this.s > 0)) return; // no room to draw in (the page is between screens)
       this.drawSky(pt);
       if (pt < this.shake.until) {
         const p = this.shake.pow * this.dpr;

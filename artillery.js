@@ -15,13 +15,16 @@ const foe = (G, H, T) => (G.ffa ? H.id !== T.id : H.team !== T.team);
 const ally = (G, H, T) => (G.ffa ? H.id === T.id : H.team === T.team);
 
 // together: a team battle's turns are the whole team at once (else one hero at a time). castle: a building
-// phase first (and battlefields to build on).
-function createArty({ players, length = 'full', level = 'normal', specials = true, ffa = false, together = false, castle = false, rng = Math.random }) {
+// phase first (and battlefields to build on). flood: when sudden death starts (see FLOODS). map: the
+// battlefield's key, or 'random'.
+function createArty({ players, length = 'full', level = 'normal', specials = true, ffa = false, together = false, castle = false,
+  flood = 'normal', map = 'random', rng = Math.random }) {
   const seed = Math.floor(rng() * 1e9);
   if (castle) ffa = false;
   // Team battles and free for all each have their own battlefields (and castles theirs).
-  const pool = castle ? A.castleStyles() : A.stylesFor(ffa);
-  const style = pool[Math.floor(rng() * pool.length)];
+  const pool = A.stylesOf({ ffa, castle });
+  const any = pool[Math.floor(rng() * pool.length)];
+  const style = A.pickedStyle(map, { ffa, castle }) ?? any;
   const G = {
     seed,
     style,
@@ -37,7 +40,7 @@ function createArty({ players, length = 'full', level = 'normal', specials = tru
     next: [0, 0], // whose turn it is next, in each team
     team: rng() < 0.5 ? 0 : 1, // the team that just went (the other goes first)
     turn: 0,
-    turns: together && !ffa ? A.TOGETHER.turns[length] || A.TOGETHER.turns.full : A.TURNS[length] || A.TURNS.full,
+    turns: A.suddenTurn({ length, flood, together: together && !ffa }) ?? Infinity, // sudden death starts at this one
     level: A.LEVELS[level] || A.LEVELS.normal,
     specials,
     wind: 0,
@@ -981,7 +984,7 @@ function finish(G, winner) {
 // turn it is, `ready`: who of them has locked in their shot. `bricks`: the castle blocks [column, top, team].
 function stateOf(G) {
   return {
-    seed: G.seed, style: G.style, ffa: G.ffa, together: G.together, castle: G.castle, turn: G.turn, turns: G.turns, team: G.team, active: G.active,
+    seed: G.seed, style: G.style, ffa: G.ffa, together: G.together, castle: G.castle, turn: G.turn, turns: Number.isFinite(G.turns) ? G.turns : null, team: G.team, active: G.active,
     group: G.group, ready: G.group.filter((id) => G.heroes.get(id)?.plan), wind: G.wind, phase: G.phase,
     endsAt: G.endsAt, double: false, bricks: G.bricks.map(([bx, top, team]) => [bx, top, team]), winner: G.winner, specials: G.specials, turnMs: G.level.turnMs + (G.together ? A.TOGETHER.ms : 0), boost: Math.round(sudden(G) * 10) / 10,
     water: G.water,

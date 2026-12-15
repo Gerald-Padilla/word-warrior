@@ -114,6 +114,15 @@
   const SUDDEN_STEP = 0.1;
   const SUDDEN_MAX = 4;
   const LAST_TURN = 200;
+  // The host's pick of when the flood (sudden death) starts: that many times the usual turn. start: right
+  // after the first turn, never: no sudden death at all.
+  const FLOODS = { start: 0, early: 0.5, normal: 1, late: 2, never: Infinity };
+  // The turn sudden death starts at (null: never). together: team turns.
+  function suddenTurn({ length = 'full', flood = 'normal', together = false }) {
+    const usual = together ? TOGETHER.turns : TURNS;
+    const at = (usual[length] || usual.full) * (FLOODS[flood] ?? 1);
+    return Number.isFinite(at) ? Math.max(1, Math.round(at)) : null;
+  }
   const LEVELS = {
     easy: { wind: 5, turnMs: 25000 },
     normal: { wind: 10, turnMs: 20000 },
@@ -224,6 +233,10 @@
   // battle the team ones with ground all the way across (good for building on).
   const stylesFor = (ffa) => STYLES.map((s, i) => i).filter((i) => Boolean(STYLES[i].ffa) === Boolean(ffa));
   const castleStyles = () => STYLES.map((s, i) => i).filter((i) => STYLES[i].castle);
+  // The ones a kind of battle can be on, and the host's pick of them (a style's key; null: not one of them,
+  // so any of them, at random).
+  const stylesOf = ({ ffa = false, castle = false }) => (castle ? castleStyles() : stylesFor(ffa));
+  const pickedStyle = (key, kind) => stylesOf(kind).find((i) => STYLES[i].key === key) ?? null;
 
   // Repeatable random numbers (mulberry32).
   function seeded(seed) {
@@ -929,7 +942,7 @@
   const Arty = {
     MAP, COLS, ROWS, GRAVITY, MAX_SPEED, WIND_ACCEL, HERO_R, HERO_MID, CLIMB, WALK_SPEED, STAMINA, HP, ANGLE_MIN, ANGLE_MAX,
     CHARGE_MS, KO_POINTS, WIN_POINTS, SUDDEN_STEP, SUDDEN_MAX, LAST_TURN, SPECIAL_MAX, SPECIAL_PER_DMG, SPECIAL_PER_HURT, SPECIAL_PER_TURN, SHOW_MS, TURNS, LEVELS,
-    SHOTS, ITEMS, STYLES, stylesFor, castleStyles, TOGETHER, CASTLE, JUMP, MOUNTS, ORB, ORBS, GHOST, SPRING, PORTAL, WATER, SLOWMO, SLOWMO_EXTRA, FFA_WIN_POINTS, ghostY, ghostAt, Terrain, seeded, launch, fly, hop, PATH_MS,
+    SHOTS, ITEMS, STYLES, stylesFor, castleStyles, stylesOf, pickedStyle, FLOODS, suddenTurn, TOGETHER, CASTLE, JUMP, MOUNTS, ORB, ORBS, GHOST, SPRING, PORTAL, WATER, SLOWMO, SLOWMO_EXTRA, FFA_WIN_POINTS, ghostY, ghostAt, Terrain, seeded, launch, fly, hop, PATH_MS,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Arty;
   else root.Arty = Arty;

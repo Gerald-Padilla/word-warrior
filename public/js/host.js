@@ -518,6 +518,10 @@
   // Artillery, and Castle (artillery after a building phase). Free for all is artillery's alone.
   const artyMode = () => mode === 'artillery' || mode === 'castle';
   const artyFfaOn = () => mode === 'artillery' && Boolean(options.artyFfa);
+  const artyKind = () => ({ ffa: artyFfaOn(), castle: mode === 'castle' });
+  // The turn the battle floods at (null: never), with the host's picks, and the map they picked (null: random).
+  const floodTurn = (flood = options.flood) => AR.suddenTurn({ length: options.length, flood, together: !artyFfaOn() });
+  const pickedMap = () => AR.pickedStyle(options.artyMap, artyKind());
   const teamsNow = () => mode === 'teams' || (artyMode() && !artyFfaOn());
 
   function heroTile(p) {
@@ -917,7 +921,8 @@
     const box = $('#howTo');
     const on = mode === 'brawl' || artyMode();
     show('#howTo', on);
-    const key = `${mode}${artyFfaOn() ? ':ffa' : ''}:2`;
+    const flood = floodTurn();
+    const key = `${mode}${artyFfaOn() ? ':ffa' : ''}${artyMode() ? `:${flood}` : ''}`;
     if (!on || box.dataset.mode === key) return;
     box.dataset.mode = key;
     box.innerHTML = '';
@@ -931,7 +936,7 @@
         : ['FIRE', 'Your whole team aims at once: hold FIRE to lock in your shot, and you all fire together'],
       ['SHOTS', 'Two shots, a special, HEAL and DOUBLE. Shoot the bubbles over the middle for power-ups'],
       ['GHOSTS', 'Knocked out? Float anywhere over the field and drop a ghost bomb every few turns'],
-      ['WIN', `${artyFfaOn() ? 'Last hero standing wins' : 'Wipe out the other team'}. From turn ${(rounds[0] || {}).turns || AR.TURNS.full}, sudden death: the water rises`],
+      ['WIN', `${artyFfaOn() ? 'Last hero standing wins' : 'Wipe out the other team'}. ${flood ? `From turn ${flood}, sudden death: the water rises` : 'No flood: it goes on until then'}`],
     ] : [
       ['MOVE', 'Left thumb: drag on the left half (PC: WASD)'],
       ['ATTACK', 'Right thumb: hold to attack, drag to aim (PC: mouse)'],
@@ -963,7 +968,7 @@
       return;
     }
     if (artyMode()) {
-      const r = rounds[0] || {};
+      const flood = floodTurn();
       const lv = AR.LEVELS[options.level] || AR.LEVELS.normal;
       const ffa = artyFfaOn();
       if (mode === 'castle') {
@@ -976,7 +981,8 @@
         el('small', { text: `${Math.round((lv.turnMs + (ffa ? 0 : AR.TOGETHER.ms)) / 1000)} seconds to aim · ${ffa ? 'every hero for themselves' : 'each team aims and fires together'} · wind up to ${lv.wind}` }),
       ]));
       box.append(el('div', { class: 'round-chip medium' }, [
-        `SUDDEN DEATH FROM TURN ${r.turns || AR.TURNS.full}`, el('small', { text: `Then the water rises and shots hit harder every turn, until ${ffa ? 'one hero is left' : 'a team falls'}` }),
+        flood ? `SUDDEN DEATH FROM TURN ${flood}` : 'NO FLOOD, NO SUDDEN DEATH',
+        el('small', { text: `${flood ? 'Then the water rises and shots hit harder every turn' : 'The battle goes on'}, until ${ffa ? 'one hero is left' : 'a team falls'}` }),
       ]));
       return;
     }
@@ -1065,6 +1071,24 @@
     for (const b of document.querySelectorAll('[data-level]')) b.classList.toggle('on', b.dataset.level === (options.level || 'normal'));
     for (const b of document.querySelectorAll('[data-cat]')) b.classList.toggle('on', (options.drawCats || ['things']).includes(b.dataset.cat));
     show('#drawCats', mode === 'draw');
+    // Artillery and castle: the battlefield, and when it floods (the buttons say which turn that is).
+    show('#segMap', artyMode());
+    show('#segFlood', artyMode());
+    $('#opts').classList.toggle('six', artyMode());
+    $('#howTo').classList.toggle('long', artyMode());
+    if (artyMode()) {
+      const map = pickedMap();
+      $('#btnMap').textContent = map === null ? 'RANDOM' : AR.STYLES[map].name;
+      const flood = options.flood || 'normal';
+      for (const b of document.querySelectorAll('[data-flood]')) {
+        const at = floodTurn(b.dataset.flood);
+        b.classList.toggle('on', b.dataset.flood === flood);
+        b.textContent = at ? `TURN ${at}` : 'NEVER';
+        b.title = { start: 'Right after the first turn: hurry!', early: 'Sooner than usual', normal: 'The usual time', late: 'Later than usual',
+          never: 'No flood and no harder hits: the battle goes on until one side is out (SKIP ends it on HP)' }[b.dataset.flood];
+      }
+      if (!$('#mapDlg').classList.contains('hidden')) renderMaps();
+    }
     $('.opt[data-opt="artyFfa"]').classList.toggle('hidden', mode !== 'artillery');
     const bossBtn = $('.opt[data-opt="boss"]');
     const noBoss = mode === 'teams' ? 'The boss finale is for free for all; a team battle is its own fight.'
@@ -1106,10 +1130,11 @@
     // A battle royale is one battle that keeps going, so it has no game length to pick.
     $('#btnWords').classList.toggle('hidden', mode === 'brawl' || artyMode());
     const seg = $('#segLength');
-    seg.classList.toggle('na', mode === 'royale');
+    // (Nor does an artillery battle that floods right away, or never: the length only moves the flood.)
+    seg.classList.toggle('na', mode === 'royale' || (artyMode() && ['start', 'never'].includes(options.flood)));
     seg.title = mode === 'royale' ? 'A battle royale has no rounds: it goes on until one hero is left.'
       : mode === 'brawl' ? 'A full duel is a 4-minute fight (with the Dragon King at the end); one round is 2 minutes.'
-        : artyMode() ? `The battle goes on until a team is wiped out. Sudden death (harder hits every turn) starts at turn ${(artyFfaOn() ? AR.TURNS : AR.TOGETHER.turns).full} in a full game, ${(artyFfaOn() ? AR.TURNS : AR.TOGETHER.turns).one} in one round.`
+        : artyMode() ? `The battle goes on until ${artyFfaOn() ? 'one hero is left' : 'a team is wiped out'}. One round floods sooner than a full game (see FLOOD).`
       : mode === 'draw' ? 'A full game: everyone draws twice. One round: everyone draws once.'
         : 'A full game climbs from easy to hard; one round plays just the round that matches the difficulty';
     $('#segLevel').title = mode === 'draw' ? 'How long each drawing lasts: easy 100 seconds, normal 80, hard 60'
@@ -1140,6 +1165,35 @@
   }
   for (const b of document.querySelectorAll('[data-length]')) b.onclick = () => setOptions({ length: b.dataset.length });
   for (const b of document.querySelectorAll('[data-level]')) b.onclick = () => setOptions({ level: b.dataset.level });
+  for (const b of document.querySelectorAll('[data-flood]')) b.onclick = () => setOptions({ flood: b.dataset.flood });
+
+  // Artillery's battlefields, to pick one from: a picture of each that this kind of battle can be on, and
+  // RANDOM. (The pictures are made once, the first time the window's opened.)
+  const mapShots = new Map();
+  function renderMaps() {
+    const picked = pickedMap();
+    const pick = (key, on, name, picture) => el('button', {
+      class: `map-pick${on ? ' on' : ''}`, type: 'button',
+      onclick: () => {
+        setOptions({ artyMap: key });
+        show('#mapDlg', false);
+      },
+    }, [picture, el('span', { text: name })]);
+    const grid = $('#mapGrid');
+    grid.innerHTML = '';
+    grid.append(pick('random', picked === null, 'RANDOM', el('span', { class: 'any', text: '?' })));
+    for (const i of AR.stylesOf(artyKind())) {
+      if (!mapShots.has(i)) mapShots.set(i, ArtyView.preview(i));
+      grid.append(pick(AR.STYLES[i].key, picked === i, AR.STYLES[i].name, mapShots.get(i)));
+    }
+  }
+  $('#btnMap').onclick = () => {
+    renderMaps();
+    show('#mapDlg', true);
+  };
+  $('#btnMapClose').onclick = () => show('#mapDlg', false);
+  $('#mapDlg').addEventListener('click', (e) => { if (e.target === $('#mapDlg')) show('#mapDlg', false); });
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') show('#mapDlg', false); });
   // Draw battle categories: any mix, but at least one. Each tap builds on what the buttons show (they
   // change at once), so quick taps don't undo each other before the server answers.
   const catButtons = [...document.querySelectorAll('[data-cat]')];
@@ -1409,13 +1463,13 @@
       const t = TEAMS[A.team];
       const ready = `${(A.ready || []).length}/${A.group.length} ready`;
       const what = A.phase === 'aim' ? `${t.name} are aiming · ${ready}` : A.phase === 'fly' ? `${t.name} fired!` : A.phase === 'pass' ? `${t.name} ran out of time` : '';
-      const sd = A.boost > 1 ? ` · SUDDEN DEATH x${A.boost}` : ` · sudden death at ${A.turns}`;
+      const sd = A.boost > 1 ? ` · SUDDEN DEATH x${A.boost}` : A.turns ? ` · sudden death at ${A.turns}` : '';
       line = `TURN ${A.turn}${sd} · ${what} · WIND ${A.wind > 0 ? '▶' : A.wind < 0 ? '◀' : ''}${Math.abs(A.wind)}`;
     } else if (A && A.active) {
       const p = players.find((x) => x.id === A.active);
       const who = A.ffa ? (p ? p.name : 'Someone') : `${p ? p.name : 'Someone'} (${TEAMS[A.team].short})`;
       line = A.phase === 'aim' ? `${who} is aiming` : A.phase === 'fly' ? `${who} fired!` : A.phase === 'pass' ? `${who} ran out of time` : '';
-      const sd = A.boost > 1 ? ` · SUDDEN DEATH x${A.boost}` : ` · sudden death at ${A.turns}`;
+      const sd = A.boost > 1 ? ` · SUDDEN DEATH x${A.boost}` : A.turns ? ` · sudden death at ${A.turns}` : '';
       line = `TURN ${A.turn}${sd} · ${line} · WIND ${A.wind > 0 ? '▶' : A.wind < 0 ? '◀' : ''}${Math.abs(A.wind)}`;
     }
     $('#hudTitle').textContent = line;

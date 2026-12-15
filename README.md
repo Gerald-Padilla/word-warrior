@@ -55,8 +55,8 @@ Above the options in the lobby, the host picks two things (remembered on that co
   less time, arrive 20% closer together, and one more fits on screen. In a team battle it sets how long attacks
   take to fly, and in a battle royale the pace of every stage. Points per word don't change, but harder games
   have more words to score. In a draw battle, difficulty sets the drawing time (100, 80 or 60 seconds), and
-  **GAME** sets how many times everyone draws (twice, or once). In artillery, **GAME** sets when sudden death starts (turn 30 or 16) and difficulty sets the wind and the time to aim
-  (25, 20 or 15 seconds). In a duel, **GAME** sets the fight's length
+  **GAME** sets how many times everyone draws (twice, or once). In artillery and castle, **GAME** and **FLOOD** set when sudden death starts (see *Artillery*) and difficulty sets the wind and the
+  time to aim (30, 25 or 20 seconds for a team; 25, 20 or 15 for a hero alone in a free for all). In a duel, **GAME** sets the fight's length
   (4 minutes or 2) and difficulty sets the monsters.
 
 The lobby shows the rounds the game will play, and every phone shows the host's pick in its lobby. A one-round
@@ -381,6 +381,22 @@ Players split into Red Dragons and Blue Griffins like a team battle: **SWITCH TE
 big screen click a hero to move them, or **SHUFFLE TEAMS**. Or switch on **FREE FOR ALL** in the lobby for no
 teams at all:
 
+- **Settings.** Two of artillery's own in the lobby (castle has them too), remembered for next time like the
+  others. The phones show what the host picked.
+  - **MAP:** opens a window with a picture of each battlefield this kind of battle can be on (the ten team
+    ones, the five for a free for all, or the seven you can build a castle on): pick one, or **RANDOM**. A map
+    that isn't for the battle you switch to counts as random there.
+  - **FLOOD:** the turn sudden death starts and the water begins to rise. The buttons show the turns for this
+    game: right after the first one, early, the usual time, late, or **NEVER** (no flood and no harder hits:
+    it goes on until one side is out, or you press **SKIP**).
+
+    | | Turn 1 | Early | Usual | Late |
+    |---|---|---|---|---|
+    | Teams and castle, full game | 1 | 5 | **10** | 20 |
+    | Teams and castle, one round | 1 | 3 | **6** | 12 |
+    | Free for all, full game | 1 | 15 | **30** | 60 |
+    | Free for all, one round | 1 | 8 | **16** | 32 |
+
 - **Free for all.** Every hero for themselves, each starting on a perch of their own (see the free-for-all
   battlefields below), taking turns one after another. Every other hero is a foe (a Cleric's heal only heals themselves). The last hero standing gets
   +250 points and the **Last One Standing** award, and the results rank everyone by score, like a free for
@@ -483,7 +499,7 @@ teams at all:
   and the **Poltergeist** award goes to the most ghost damage.
 - **Winning.** The battle goes on until a team is wiped out (or both are, a draw); free for all, until one hero
   is left. To make sure it ends, **sudden death** starts at turn 10 in a full game (6 in one round; free for
-  all: turn 30, or 16): the
+  all: turn 30, or 16), unless the host picks another time with **FLOOD**: the
   battlefield floods (with lava on Red Canyon and Crater Field). The water fills the lowest dip, then rises a
   little every turn: a hero with their feet in it takes 15 damage a turn, and one under it drowns, so get to
   high ground. Shots also hit 10% harder every turn (up to four times as hard). **SKIP** ends the battle at

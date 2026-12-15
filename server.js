@@ -203,11 +203,12 @@ const SKILL_LAUNCHES = 3; // team battle: a strike with nothing to block fires u
 const CLUTCH_PROGRESS = 0.85; // a word typed past this far down counts as a clutch save
 
 // Host options. Solo quests always play with the defaults.
-// artyFfa: artillery as a free for all (every hero for themselves) instead of two teams.
+// artyFfa: artillery as a free for all (every hero for themselves) instead of two teams. flood: when an
+// artillery (or castle) battle floods, artyMap: the battlefield it's on (a key, or 'random').
 const OPTION_KEYS = ['streaks', 'specials', 'boss', 'perks', 'skills', 'awards', 'emotes', 'chat', 'artyFfa'];
 const DEFAULT_OPTIONS = {
   streaks: true, specials: true, boss: true, perks: true, skills: true, awards: true, emotes: true, chat: true, artyFfa: false, onlyMine: false,
-  length: 'full', level: 'normal', drawCats: ['things'],
+  length: 'full', level: 'normal', drawCats: ['things'], flood: 'normal', artyMap: 'random',
 };
 const MY_WORDS_MAX = 300; // custom words the host can add
 const MY_WORDS_MIN = 6; // "only my words" needs at least this many for a round, or the built-in words fill in
@@ -510,9 +511,8 @@ function roundsFor(room) {
   if (isArty(room)) {
     const team = !artyFfaOn(room);
     const castle = room.mode === 'castle';
-    const turns = team ? ARTY_RULES.TOGETHER.turns : ARTY_RULES.TURNS;
     return [{ key: 'artillery', name: castle ? 'CASTLE' : 'ARTILLERY', title: castle ? 'Castle' : 'Artillery', monster: 'bat', multiplier: 1, duration: 0,
-      level: o.level, castle, turns: turns[o.length] || turns.full,
+      level: o.level, castle, turns: ARTY_RULES.suddenTurn({ length: o.length, flood: o.flood, together: team }),
       time: (ARTY_RULES.LEVELS[o.level] || ARTY_RULES.LEVELS.normal).turnMs + (team ? ARTY_RULES.TOGETHER.ms : 0) }];
   }
   // Duel: one timed fight in the arena (4 minutes, or 2 for one round).
@@ -557,7 +557,7 @@ function drawCatsOf(o) {
 function publicOptions(room) {
   const o = room.options;
   return { ...Object.fromEntries(OPTION_KEYS.map((k) => [k, o[k]])), onlyMine: o.onlyMine, wordCount: o.words.length,
-    length: o.length, level: o.level, ...drawCatsOf(o) };
+    length: o.length, level: o.level, flood: o.flood, artyMap: o.artyMap, ...drawCatsOf(o) };
 }
 
 // Everything about the room's phase that clients redraw from; the snapshot adds what a newcomer needs.
@@ -1701,7 +1701,7 @@ function beginArty(room, now) {
   const o = room.options;
   const castle = room.mode === 'castle';
   room.arty = ARTY.createArty({ players: [...room.players.values()], length: o.length, level: o.level, specials: o.skills, ffa: artyFfaOn(room),
-    together: true, castle });
+    together: true, castle, flood: o.flood, map: o.artyMap });
   // A castle battle starts with building.
   room.arty.endsAt = now + (castle ? ARTY_RULES.CASTLE.ms : ARTY_FIRST_MS);
   room.artyWalk = new Map();
@@ -2164,6 +2164,8 @@ io.on('connection', (socket) => {
     if (typeof data?.onlyMine === 'boolean') room.options.onlyMine = data.onlyMine;
     if (LENGTHS.includes(data?.length)) room.options.length = data.length;
     if (LEVEL_KEYS.includes(data?.level)) room.options.level = data.level;
+    if (Object.keys(ARTY_RULES.FLOODS).includes(data?.flood)) room.options.flood = data.flood;
+    if (data?.artyMap === 'random' || ARTY_RULES.STYLES.some((st) => st.key === data?.artyMap)) room.options.artyMap = data.artyMap;
     if (Array.isArray(data?.drawCats)) {
       const cats = DRAW_CAT_KEYS.filter((k) => data.drawCats.includes(k));
       if (cats.length) room.options.drawCats = cats;

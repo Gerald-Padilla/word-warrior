@@ -1805,6 +1805,7 @@
     }
     $('#btnTeam').classList.toggle('hidden', !tb);
     $('#lobbyMode').textContent = artyFfa() ? 'ARTILLERY, FREE FOR ALL: every hero for themselves, taking turns. Last one standing wins!'
+      : castleOn() ? 'CASTLE: build a fort with your team, then blast theirs. Your team aims together and fires together!'
       : artyOn() ? 'ARTILLERY: your team against theirs, taking turns. Set your angle, charge your power, mind the wind!'
       : tb ? "TEAM BATTLE: type your side's words to hit the other team!"
       : royaleOn() ? 'BATTLE ROYALE: your own monsters and 100 HP. Words that reach you hurt. Last hero standing wins!'
@@ -1821,12 +1822,15 @@
     const drawing = drawOn();
     opts.append(el('span', {
       class: 'pick',
-      text: artyOn() ? `${castleOn() ? 'BUILD, THEN ' : ''}${artyFfa() ? 'LAST HERO' : 'LAST TEAM'} STANDING · SUDDEN DEATH AT TURN ${rounds[0]?.turns || AR.TURNS.full}`
+      text: artyOn() ? `${castleOn() ? 'BUILD, THEN ' : ''}${artyFfa() ? 'LAST HERO' : 'LAST TEAM'} STANDING · ${rounds[0]?.turns ? `SUDDEN DEATH AT TURN ${rounds[0].turns}` : 'NO FLOOD'}`
         : brawlOn() ? `${clockText(rounds[0] ? rounds[0].duration : 240000)} ARENA FIGHT`
         : drawing ? (rounds.length === 1 ? 'EVERYONE DRAWS ONCE' : `EVERYONE DRAWS ${rounds.length} TIMES`)
         : royaleOn() ? 'NO ROUNDS: EASY > MEDIUM > HARD' : one ? `ONE ROUND · ${rounds[0]?.title || ''}` : `${rounds.length} ROUNDS`,
     }));
     opts.append(el('span', { class: `pick d-${level.toLowerCase()}`, text: drawing ? `${Math.round((rounds[0]?.time || 80000) / 1000)} SECONDS A DRAWING` : `${level} DIFFICULTY` }));
+    // Artillery: the battlefield, if the host picked one.
+    const map = artyOn() ? AR.pickedStyle(options.artyMap, { ffa: artyFfa(), castle: castleOn() }) : null;
+    if (map !== null) opts.append(el('span', { class: 'pick', text: `MAP: ${AR.STYLES[map].name}` }));
     // Draw battle: the word categories the host picked, one tag each.
     if (drawing) for (const name of options.drawCatNames || ['EVERYDAY THINGS']) opts.append(el('span', { class: 'pick', text: name }));
     const names = { streaks: 'STREAKS', specials: 'SPECIAL WORDS', boss: 'BOSS FINALE', perks: 'CLASS PERKS', skills: 'SKILLS', awards: 'AWARDS' };
@@ -1896,7 +1900,7 @@
       ['ITEMS', `HEAL (+40 HP) and DOUBLE (fire twice): once each a game${pcControls ? ' (keys H and X)' : ''}.`],
       ['POWER-UPS', 'Bubbles float over the middle: shoot one to take it. POTION heals, FURY hits harder, SHIELD halves damage, HASTE goes farther, TWIN SHOT fires twice.'],
       ['GHOST', `Knocked out? You haunt the field: ${pcControls ? 'the arrow keys' : '◀ ▶ ▲ ▼'} float you anywhere over it, and every few turns ${pcControls ? 'Space' : 'DROP'} lets a ghost bomb fall straight down after the turn's shot. Its hits still score!`],
-      ['WIN', `${artyFfa() ? 'Every hero for themselves: be the last one standing (+' + AR.FFA_WIN_POINTS + ').' : 'Wipe out the other team.'} Falling off the bottom is a KO! From turn ${rounds[0]?.turns || AR.TURNS.full}, sudden death: shots hit harder and the water rises every turn.`],
+      ['WIN', `${artyFfa() ? 'Every hero for themselves: be the last one standing (+' + AR.FFA_WIN_POINTS + ').' : 'Wipe out the other team.'} Falling off the bottom is a KO! ${rounds[0]?.turns ? `From turn ${rounds[0].turns}, sudden death: shots hit harder and the water rises every turn.` : 'No flood this time: it goes on until then.'}`],
       ['MOUNT', pet ? `You ride your ${pet.name.toLowerCase()}. ${mount.name}: it ${mount.text}.`
         : 'No companion: you fight on foot. Pick one in CHANGE HERO: each moves its own way.'],
       options.chat ? ['CHAT', `${pcControls ? 'Press Enter' : 'Tap CHAT'} to say something: it pops up over your hero.`] : null,
