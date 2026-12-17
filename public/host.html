@@ -11,7 +11,7 @@
     body.host { overflow: hidden; }
     #arena { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
     /* Duel: the arena fight, over the battlefield. */
-    #brawlCanvas, #artyCanvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; background: #120c1c; }
+    #brawlCanvas, #artyCanvas, #heistCanvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; background: #120c1c; }
     #board .row .nm small.ko { display: block; margin-top: 5px; font-size: 7px; color: var(--muted); }
     #board .row .sc small { display: block; font-size: 7px; color: var(--muted); text-align: right; margin-top: 4px; }
     .overlay { position: fixed; inset: 0; pointer-events: none; }
@@ -87,7 +87,7 @@
     .opt.na { opacity: 0.45; }
     /* Game options: on/off switches the host flips before a game */
     .opts { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
-    @media (min-width: 1101px) { .opts.six { grid-template-columns: repeat(6, 1fr); } } /* artillery's: all on one row */
+    @media (min-width: 1101px) { .opts.six { grid-template-columns: repeat(6, 1fr); } } /* artillery's and lockpick's: all on one row */
     .opt { font: inherit; font-size: 9px; padding: 7px 6px; border: 0; cursor: pointer; background: var(--ink); color: var(--muted); text-align: left; line-height: 1.6; }
     .opt small { display: block; font-size: 6px; line-height: 1.6; }
     .opt::before { content: 'OFF '; color: var(--red); }
@@ -124,8 +124,8 @@
     @keyframes pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
     .start-row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
     .hint { font-size: 10px; color: var(--muted); margin: 0; }
-    .mode-pick { display: grid; grid-template-columns: repeat(7, 1fr); gap: 10px; }
-    .mode-btn { font: inherit; font-size: 11px; padding: 10px 6px; border: 0; cursor: pointer; background: var(--ink); color: var(--muted); line-height: 1.5; }
+    .mode-pick { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; }
+    .mode-btn { font: inherit; font-size: 9.5px; padding: 10px 3px; border: 0; cursor: pointer; background: var(--ink); color: var(--muted); line-height: 1.5; }
     .mode-btn small { display: none; }
     .mode-info { margin: -4px 0 0; font-size: 9px; color: var(--muted); text-align: center; line-height: 1.6; }
     .mode-btn.on { background: var(--gold); color: var(--ink); }
@@ -246,7 +246,7 @@
     #banner .b-diff { font-size: clamp(44px, 7vw, 110px); text-shadow: 6px 6px 0 var(--ink), 10px 10px 0 rgba(0, 0, 0, 0.35); }
     #banner .b-title { font-size: clamp(14px, 1.6vw, 22px); color: var(--muted); text-shadow: 3px 3px 0 var(--ink); }
     #banner .b-count { font-size: clamp(60px, 10vw, 150px); color: var(--gold); text-shadow: 8px 8px 0 var(--ink); }
-    .d-easy { color: #8be36b; } .d-medium { color: #b99cff; } .d-hard { color: #ff7b4a; } .d-boss { color: #ff4d4d; }
+    .d-easy { color: #8be36b; } .d-medium { color: #b99cff; } .d-hard { color: #ff7b4a; } .d-boss { color: #ff4d4d; } .d-gold { color: var(--gold); }
 
     /* Intermission */
     #inter { padding: 110px 0 24px; }
@@ -323,7 +323,11 @@
       .start-row .hint { flex-basis: 100%; }
     }
     /* ... and artillery, with the most to set, leaves how to play to the phones (they show it in their lobby). */
-    @media (max-height: 800px) and (min-width: 901px) { .howto.long { display: none; } }
+    @media (max-height: 800px) and (min-width: 901px) {
+      .howto.long { display: none; }
+      .howto > div { padding: 4px 7px; line-height: 1.4; }
+      .howto small { line-height: 1.4; margin-top: 1px; }
+    }
     @media (max-width: 900px) { #segFlood { flex-wrap: wrap; } }
 
     /* ---- Tablets and phones ---------------------------------------------------------------------------
@@ -481,6 +485,7 @@
   <canvas id="arena"></canvas>
   <canvas id="brawlCanvas" class="hidden"></canvas>
   <canvas id="artyCanvas" class="hidden"></canvas>
+  <canvas id="heistCanvas" class="hidden"></canvas>
 
   <header id="hud" class="hidden">
     <div class="hud-join">
@@ -557,6 +562,7 @@
           <button class="mode-btn" type="button" data-mode="brawl">DUEL<small>Arena fight: phones steer your hero. KO heroes, slay monsters</small></button>
           <button class="mode-btn" type="button" data-mode="artillery">ARTILLERY<small>Teams take turns: aim together, fire together, mind the wind</small></button>
           <button class="mode-btn" type="button" data-mode="castle">CASTLE<small>Build a fort first, then blast theirs: team artillery</small></button>
+          <button class="mode-btn" type="button" data-mode="heist">LOCKPICK<small>Everyone picks locks at once: tap on the gold, sabotage whoever's ahead</small></button>
         </div>
         <p class="mode-info" id="modeInfo"></p>
         <h2>HEROES IN THE TAVERN: <span id="count">0</span></h2>
@@ -732,6 +738,8 @@
   <script src="/js/brawl.js"></script>
   <script src="/js/arty-rules.js"></script>
   <script src="/js/artillery.js"></script>
+  <script src="/js/lock-rules.js"></script>
+  <script src="/js/heist.js"></script>
   <script src="/js/host.js"></script>
 </body>
 </html>

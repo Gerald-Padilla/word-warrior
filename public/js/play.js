@@ -24,6 +24,11 @@
   const aView = new ArtyView($('#aCanvas'), { now, phone: true });
   const aPad = new ArtyPad($('#aPad'), { view: aView, send: (ev, data, cb) => socket.emit(ev, data, cb || (() => {})) });
 
+  // Lockpick: your own lock, played here the moment you tap.
+  const LR = window.LockRules;
+  const hPlay = new Heist.LockPlay({ now, send: (m, cb) => socket.emit('heist:act', m, cb) });
+  const hView = new Heist.LockView($('#hCanvas'), { now, play: hPlay });
+
   let code = (new URLSearchParams(location.search).get('room') || '').toUpperCase().slice(0, 4);
   let battleCode = code; // battle room to go back to after a solo quest
   let solo = false;
@@ -47,6 +52,8 @@
   let royale = null; // battle royale: { start, nextAt, ramp, total, left, hp, damage }
   let brawl = null; // duel: { layout, start, endsAt, bossAt }
   let arty = null; // artillery: whose turn, the wind, every hero
+  let heist = null; // lockpick: the vault (see stateOf in heist.js)
+  let lockRows = []; // lockpick: everyone's { id, score, opened, guard, here }, best first
   let myFx = {}; // duel: power-ups you have going, name -> until (server ms)
   let lastKo = null; // duel: how you were last knocked out
   let fightAt = 0; // duel: when the fight started here (for FIGHT! and the help line)
@@ -73,6 +80,7 @@
   // Artillery, and Castle (artillery after a building phase).
   const artyOn = () => (mode === 'artillery' || mode === 'castle') && !solo;
   const castleOn = () => mode === 'castle' && !solo;
+  const heistOn = () => mode === 'heist' && !solo;
   // Modes played in two teams: team battle, artillery (unless it's a free for all) and castle: the lobby's
   // team badge, SWITCH TEAM, the results.
   const artyFfa = () => mode === 'artillery' && !solo && Boolean(options.artyFfa);
@@ -228,6 +236,10 @@
       $('#clsAttack').textContent = `ATTACK: ${cls.attack} · ${kit.hp} HP${pet ? ` · PET: ${pet.attack}` : ''}`;
       $('#clsPerk').textContent = `DUEL PERK: ${kit.perk.name}: ${kit.perk.text}`;
       $('#clsSkill').textContent = `DUEL SKILL: ${kit.skill.name}: ${kit.skill.text}`;
+    } else if (you && heistOn()) {
+      const perk = LR.PERKS[LR.PERK_OF[look.cls]];
+      $('#clsPerk').textContent = `LOCKPICK PERK: ${perk.name}: ${perk.text}`;
+      $('#clsSkill').textContent = '';
     } else {
       $('#clsPerk').textContent = `PERK: ${cls.perk} (when class perks are on)`;
       $('#clsSkill').textContent = `SKILL: ${cls.skill} (charges every 8 words, when skills are on)`;
@@ -1168,6 +1180,17 @@
     aView.selfId = you;
     aView.setState(arty, s.craters || null);
     aPad.sync(arty, you);
+    // Lockpick: a new vault gives you a fresh lock (a snapshot brings the one you had).
+    const prevHeist = heist;
+    heist = s.heist || null;
+    if (!heist) hPlay.end();
+    else if (!prevHeist || prevHeist.seed !== heist.seed || s.locks) {
+      const cls = (s.players || players).find((p) => p.id === you)?.cls;
+      const mineNow = (s.locks || []).find(([id]) => id === you);
+      hPlay.begin(heist, mineNow ? mineNow[1] : LR.create(heist, heist.start, heist.perks ? LR.PERK_OF[cls] || null : null));
+      if (s.lockBoard) setLockBoard(s.lockBoard);
+      else lockRows = [];
+    }
     const prevBrawl = brawl;
     brawl = s.brawl || null;
     if (brawl) bView.setLayout(brawl.layout);
@@ -1220,8 +1243,10 @@
     const st = state.state;
     const arenaUp = brawlOn() && (st === 'countdown' || st === 'playing');
     const fieldUp = artyOn() && (st === 'countdown' || st === 'playing');
+    const vaultUp = heistOn() && (st === 'countdown' || st === 'playing' || st === 'intermission');
     aView.active = fieldUp;
     bView.active = arenaUp;
+    hView.active = vaultUp;
     bView.selfId = you;
     bPad.setEnabled(arenaUp && st === 'playing');
     const typing = (st === 'countdown' || st === 'playing') && !knockedOut();
@@ -1247,6 +1272,20 @@
       showScreen('scrArty');
       if (st === 'countdown' && prev !== 'countdown') Sfx.play('round');
       renderArty();
+    } else if (vaultUp) {
+      // Lockpick: your lock (waiting, still, before and between the vaults).
+      $('#typeIn').blur();
+      showScreen('scrHeist');
+      const r = rounds[st === 'intermission' ? state.round + 1 : state.round] || rounds[0];
+      hView.idle = { seed: 7 + (r.tier || 0), tier: r.tier || 0, level: options.level, mult: 1, sab: true, start: 0 };
+      if (st === 'countdown' && prev !== 'countdown') Sfx.play('round');
+      if (st === 'playing' && prev !== 'playing') {
+        Sfx.play('go');
+        fightAt = performance.now();
+      }
+      if (st === 'intermission' && prev === 'playing') Sfx.play('award');
+      hShown = '';
+      renderHeist();
     } else if (arenaUp) {
       // Duel: the arena, with your thumbs on it.
       $('#typeIn').blur();
@@ -1388,6 +1427,7 @@
     const on = Boolean(options.emotes) && !solo && Boolean(you);
     $('#emoteLobby').classList.toggle('hidden', !on);
     $('#emoteGame').classList.toggle('hidden', !on || state.state !== 'intermission');
+    $('#emoteHeist').classList.toggle('hidden', !on || state.state !== 'intermission');
     $('#emoteFinal').classList.toggle('hidden', !on);
   }
 
@@ -1491,6 +1531,10 @@
   function tick() {
     if (artyOn() && (state.state === 'playing' || state.state === 'countdown')) {
       renderArty();
+      return;
+    }
+    if (heistOn() && ['playing', 'countdown', 'intermission'].includes(state.state)) {
+      renderHeist();
       return;
     }
     if (brawlOn() && (state.state === 'playing' || state.state === 'countdown')) {
@@ -1810,6 +1854,7 @@
       : tb ? "TEAM BATTLE: type your side's words to hit the other team!"
       : royaleOn() ? 'BATTLE ROYALE: your own monsters and 100 HP. Words that reach you hurt. Last hero standing wins!'
         : drawOn() ? 'DRAW BATTLE: take turns drawing on your phone while everyone else guesses. The sooner you guess, the more points!'
+          : heistOn() ? 'LOCKPICK: everyone picks locks at once. Tap when the pick crosses the gold, crack more locks than anyone, and sabotage whoever\'s ahead!'
           : brawlOn() ? 'DUEL: your phone steers your hero around the arena. Left thumb moves, right thumb attacks. KO heroes, slay monsters, grab power-ups!'
           : 'FREE FOR ALL: first to type a word gets the points!';
     $('#lobbyCount').textContent = players.length;
@@ -1824,6 +1869,7 @@
       class: 'pick',
       text: artyOn() ? `${castleOn() ? 'BUILD, THEN ' : ''}${artyFfa() ? 'LAST HERO' : 'LAST TEAM'} STANDING · ${rounds[0]?.turns ? `SUDDEN DEATH AT TURN ${rounds[0].turns}` : 'NO FLOOD'}`
         : brawlOn() ? `${clockText(rounds[0] ? rounds[0].duration : 240000)} ARENA FIGHT`
+        : heistOn() ? `${rounds.length === 1 ? 'ONE VAULT' : `${rounds.length} VAULTS`} · ${Math.round((rounds[0]?.duration || 60000) / 1000)} SECONDS EACH`
         : drawing ? (rounds.length === 1 ? 'EVERYONE DRAWS ONCE' : `EVERYONE DRAWS ${rounds.length} TIMES`)
         : royaleOn() ? 'NO ROUNDS: EASY > MEDIUM > HARD' : one ? `ONE ROUND · ${rounds[0]?.title || ''}` : `${rounds.length} ROUNDS`,
     }));
@@ -1837,6 +1883,10 @@
     for (const [k, label] of Object.entries(names)) {
       if (drawing && k !== 'awards') continue; // no typing switches, perks or skills in a draw battle
       if (brawlOn() && (k === 'streaks' || k === 'specials')) continue; // no words in a duel
+      if (heistOn()) {
+        if (options[k] && ['perks', 'skills', 'awards'].includes(k)) opts.append(el('span', { text: k === 'skills' ? 'SABOTAGE' : label }));
+        continue;
+      }
       if (artyOn()) {
         if (k === 'skills' && options.skills) opts.append(el('span', { text: 'SPECIAL SHOTS' }));
         if (k === 'awards' && options.awards) opts.append(el('span', { text: label }));
@@ -1848,18 +1898,21 @@
       }
       if (options[k] && !(tb && (k === 'boss' || k === 'specials')) && !((one || royaleOn()) && k === 'boss')) opts.append(el('span', { text: label }));
     }
-    if (options.wordCount) opts.append(el('span', { text: `${options.wordCount} HOST WORDS` }));
+    if (options.wordCount && !heistOn()) opts.append(el('span', { text: `${options.wordCount} HOST WORDS` }));
     renderChat();
     const kit = mine && (BR.KITS[mine.cls] || BR.KITS.knight);
     const duel = brawlOn() && kit;
     if (duel) $('#lobbyClass').textContent = `${classByKey(mine.cls).name} · ${kit.hp} HP · ${classByKey(mine.cls).attack}`;
     const shots = artyOn() && mine && (AR.SHOTS[mine.cls] || AR.SHOTS.knight);
     if (shots) $('#lobbyClass').textContent = `${classByKey(mine.cls).name} · ${shots.name} · ${shots.alt.name}`;
-    const perk = shots ? (options.skills ? `SPECIAL: ${shots.special.name}: ${shots.special.text}` : '')
+    const thief = heistOn() && mine && LR.PERKS[LR.PERK_OF[mine.cls]];
+    if (thief) $('#lobbyClass').textContent = classByKey(mine.cls).name;
+    const perk = thief ? (options.perks ? `${thief.name}: ${thief.text}` : '')
+      : shots ? (options.skills ? `SPECIAL: ${shots.special.name}: ${shots.special.text}` : '')
       : options.perks && mine && !drawing ? (duel ? `${kit.perk.name}: ${kit.perk.text}` : classByKey(mine.cls).perk) : '';
     $('#lobbyPerk').textContent = !perk ? '' : shots ? perk : `PERK: ${perk}`;
     $('#lobbyPerk').classList.toggle('hidden', !perk);
-    const skl = options.skills && mine && !drawing && !shots ? (duel ? `${kit.skill.name}: ${kit.skill.text}` : classByKey(mine.cls).skill) : '';
+    const skl = options.skills && mine && !drawing && !shots && !thief ? (duel ? `${kit.skill.name}: ${kit.skill.text}` : classByKey(mine.cls).skill) : '';
     // Artillery: what your mount does instead.
     const ride = shots && mine.pet && AR.MOUNTS[mine.pet] && BR.PETS[mine.pet];
     const mountText = !shots ? '' : ride ? `MOUNT: ${AR.MOUNTS[mine.pet].name}: your ${ride.name.toLowerCase()} ${AR.MOUNTS[mine.pet].text}`
@@ -1878,12 +1931,21 @@
 
   // Duel: how to play, for this device (thumbs, or a keyboard and mouse), with your skill and your pet.
   function renderHowTo(mine, kit) {
-    $('#lobbyHow').classList.toggle('hidden', !(brawlOn() || artyOn()) || !mine);
-    if (!(brawlOn() || artyOn()) || !mine) return;
+    $('#lobbyHow').classList.toggle('hidden', !(brawlOn() || artyOn() || heistOn()) || !mine);
+    if (!(brawlOn() || artyOn() || heistOn()) || !mine) return;
     const pet = BR.PETS[mine.pet];
     const shots = AR.SHOTS[mine.cls] || AR.SHOTS.knight;
     const mount = AR.MOUNTS[mine.pet] || AR.MOUNTS[0];
-    const rows = artyOn() ? [
+    const rows = heistOn() ? [
+      ['PICK', `The pick runs round your lock. ${pcControls ? 'Press Space (or click)' : 'Tap PICK (or the lock)'} while it's over the GOLD bar to set a pin. The bright middle of the bar is a PERFECT: double gold.`],
+      ['OPEN', 'Set every pin and the lock opens: bonus gold, and a harder lock swings in. First in the room to open one gets extra.'],
+      ['SLIP', `Miss the bar and your pick jams for ${LR.JAM_MS / 1000} seconds, and your combo is gone. Pins in a row without a slip pay more and more.`],
+      ['RUSH', `${pcControls ? 'Hold Shift' : 'Hold RUSH'} to spin the pick nearly twice as fast. Great on a long way round, risky near the bar.`],
+      ['LOCKS', 'TWIST locks turn your pick round after every pin. DRIFT locks slide their bars about. MASTER locks do both.'],
+      options.skills ? ['SABOTAGE', `Hit a BLUE bar to get one (you can carry ${LR.HOLD_MAX}). ${pcControls ? 'Press S' : 'Tap the sabotage button'} to throw it at whoever's just ahead of you, or right behind you if you're winning.`] : ['BLUE BARS', 'Worth a little extra gold, if you can hit one on the way.'],
+      ...(options.skills ? LR.SABOTAGE_KEYS.map((k) => [LR.SABOTAGES[k].name, `${LR.SABOTAGES[k].ms / 1000} seconds: ${LR.SABOTAGES[k].text}.`]) : []),
+      ['WIN', rounds.length === 1 ? 'Most gold when the time runs out wins!' : `${rounds.length} vaults: copper, silver (gold x2), then gold (x3). Most gold at the end wins!`],
+    ].filter(Boolean) : artyOn() ? [
       castleOn() ? ['BUILD', `First, build your castle: ${AR.CASTLE.per} blocks each, on your side. Tap the field where you want one (or ${pcControls ? 'arrow keys and Space' : '◀ ▶ and PLACE'}): it drops onto whatever's under it. UNDO takes it back; DONE when you're finished. Blasts dig into blocks less deep than into the ground.`] : null,
       artyFfa() ? ['TURNS', 'Heroes take turns, one at a time. When it\'s yours, your phone buzzes and the controls light up.']
         : ['TURNS', `Your team and theirs take turns. On yours, your whole team aims at once: when you've aimed, ${pcControls ? 'hold Space' : 'hold FIRE'} to lock in your shot. Once everyone's ready (or time's up), you all fire together!`],
@@ -1936,20 +1998,24 @@
     $('#fRounds').textContent = rounds.map((r, i) => `${r.name} +${mine.roundScores[i] || 0}`).join('  ·  ');
     $('#fSoloActions').classList.toggle('hidden', !solo);
     $('#fWait').classList.toggle('hidden', solo);
-    $('#fScoreLbl').textContent = tb && !artyOn() ? 'DAMAGE + BLOCKS' : 'SCORE';
-    $('#fKillsLbl').textContent = teamBattle() ? 'WORDS TYPED' : drawOn() ? 'DRAWINGS GUESSED' : brawlOn() || artyOn() ? 'KNOCKOUTS' : 'MONSTERS SLAIN';
+    $('#fScoreLbl').textContent = tb && !artyOn() ? 'DAMAGE + BLOCKS' : heistOn() ? 'GOLD' : 'SCORE';
+    $('#fKillsLbl').textContent = teamBattle() ? 'WORDS TYPED' : drawOn() ? 'DRAWINGS GUESSED' : heistOn() ? 'LOCKS OPENED' : brawlOn() || artyOn() ? 'KNOCKOUTS' : 'MONSTERS SLAIN';
     $('#fTitle').style.color = '';
     $('#fPlace').style.color = '';
     // Your typing stats (none in a draw battle), and any awards you won.
     const st = summary?.stats?.[you];
     const duel = brawlOn();
-    $('#fTyping').classList.toggle('hidden', !st || (!st.words && !duel) || drawOn());
+    $('#fTyping').classList.toggle('hidden', !st || (!st.words && !duel && !heistOn()) || drawOn());
     // A duel has no typing to measure: monsters slain, times knocked out and the best KO streak instead.
     const label = (id, text) => { $(id).previousSibling.textContent = text; };
-    label('#fWpm', duel ? 'SLAIN' : 'SPEED');
+    label('#fWpm', duel ? 'SLAIN' : heistOn() ? 'PERFECTS' : 'SPEED');
     label('#fAcc', duel ? "KO'D" : 'ACCURACY');
-    label('#fBest', duel ? 'BEST RUN' : 'BEST STREAK');
-    if (st && duel) {
+    label('#fBest', duel ? 'BEST RUN' : heistOn() ? 'BEST COMBO' : 'BEST STREAK');
+    if (st && heistOn()) {
+      $('#fWpm').textContent = st.perfects;
+      $('#fAcc').textContent = st.taps ? `${st.acc}%` : '-';
+      $('#fBest').textContent = st.best || '-';
+    } else if (st && duel) {
       $('#fWpm').textContent = st.slain;
       $('#fAcc').textContent = st.deaths;
       $('#fBest').textContent = st.best ? `${st.best} KO` : '-';
@@ -2032,7 +2098,7 @@
         i === 0 ? el('img', { class: 'crown', src: crownDataURL(), alt: '' }) : null,
         el('img', { class: 'px-sprite h', src: heroDataURL(p), alt: '' }),
         el('div', { class: 'nm', text: p.name, style: p.id === you ? '' : nameStyle(p) }),
-        el('div', { class: 'sc', text: `${p.score} PTS` }),
+        el('div', { class: 'sc', text: `${p.score} ${heistOn() ? 'GOLD' : 'PTS'}` }),
         r ? el('div', { class: 'rc', text: r.rank === 1 ? 'NEW HIGH SCORE!' : `HALL OF FAME #${r.rank}` }) : null,
         el('div', { class: 'blk', text: i + 1 }),
       ]));
@@ -2340,6 +2406,179 @@
     }
     $('#bHelp').classList.toggle('gone', st === 'playing' && performance.now() - fightAt > 9000);
   }
+
+  // ---- lockpick ------------------------------------------------------------
+  function setLockBoard(list) {
+    lockRows = list.map(([id, score, opened, guard, here]) => ({ id, score, opened, guard, here: Boolean(here) })).sort((a, b) => b.score - a.score);
+    for (const r of lockRows) {
+      const p = players.find((x) => x.id === r.id);
+      if (p) p.score = r.score;
+    }
+  }
+  socket.on('heist:board', setLockBoard);
+  socket.on('heist:hex', (h) => {
+    hPlay.hit(h);
+    const s = LR.SABOTAGES[h.kind];
+    hToast(`${s.verb} BY ${nameOf(h.by).toUpperCase()}!`, 'bad', 1800);
+    Sfx.play('boom');
+    if (navigator.vibrate) navigator.vibrate([60, 40, 60, 40, 60]);
+  });
+
+  let hToastTimer = null;
+  function hToast(text, kind, ms = 1300) {
+    const t = $('#hToast');
+    t.textContent = text;
+    t.className = `toast show ${kind || ''}`;
+    clearTimeout(hToastTimer);
+    hToastTimer = setTimeout(() => t.classList.remove('show'), ms);
+  }
+
+  // What you did, the moment you did it.
+  hPlay.onAct = (res) => {
+    hView.show(res);
+    if (res.r === 'pin' || res.r === 'blue') Sfx.play(res.perfect || res.r === 'blue' ? 'streak' : 'tick');
+    if (res.r === 'open') Sfx.play('round');
+    if (res.r === 'miss') Sfx.play('miss');
+    if (navigator.vibrate && ['pin', 'open', 'blue', 'miss'].includes(res.r)) navigator.vibrate(res.r === 'miss' ? 120 : res.r === 'open' ? [30, 30, 60] : 18);
+    renderHeist();
+  };
+  // ...and what the server made of it: who a sabotage hit, or the bonus for being first.
+  hPlay.onAck = (ack) => {
+    if (ack.to) hToast(`${LR.SABOTAGES[ack.res.kind].verb} ${nameOf(ack.to).toUpperCase()}! +${ack.res.pts}`, 'good');
+    else if (ack.res && ack.res.first) hToast(`FIRST TO OPEN IT! +${ack.res.first}`, 'good');
+  };
+
+  const lockLive = () => heistOn() && state.state === 'playing';
+  function throwSabotage(e) {
+    if (!lockLive() || !hPlay.S || !hPlay.S.held.length) return;
+    if (!LR.targetOf(lockRows, you, now())) {
+      hToast(lockRows.filter((r) => r.here).length < 2 ? 'NOBODY TO SABOTAGE' : 'EVERYONE IS GUARDED: WAIT A MOMENT', 'bad');
+      return;
+    }
+    Sfx.play('shoot');
+    hPlay.act('sab', e);
+  }
+  const pressed = (btn, fn) => btn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    Sfx.unlock();
+    if (lockLive()) fn(e);
+  });
+  pressed($('#hField'), (e) => hPlay.act('pick', e));
+  pressed($('#hPick'), (e) => {
+    $('#hPick').classList.add('on');
+    hPlay.act('pick', e);
+  });
+  pressed($('#hSab'), throwSabotage);
+  pressed($('#hRush'), (e) => {
+    try { $('#hRush').setPointerCapture(e.pointerId); } catch (err) { /* the finger's already gone */ }
+    hPlay.rush(true, e);
+    $('#hRush').classList.add('on');
+  });
+  const calm = (e) => {
+    $('#hRush').classList.remove('on');
+    hPlay.rush(false, e);
+  };
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) $('#hRush').addEventListener(ev, calm);
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) $('#hPick').addEventListener(ev, () => $('#hPick').classList.remove('on'));
+  window.addEventListener('blur', () => calm());
+  // Keys: Space or Enter picks, Shift rushes, S throws.
+  window.addEventListener('keydown', (e) => {
+    if (!lockLive() || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.code === 'Space' || e.code === 'Enter') {
+      e.preventDefault();
+      if (!e.repeat) hPlay.act('pick', e);
+    } else if (e.key === 'Shift' && !e.repeat) {
+      $('#hRush').classList.add('on');
+      hPlay.rush(true, e);
+    } else if (e.code === 'KeyS' && !e.repeat) throwSabotage(e);
+  });
+  window.addEventListener('keyup', (e) => { if (heistOn() && e.key === 'Shift') calm(e); });
+
+  // Everything round the lock: the clock, your gold and place, who's ahead, the combo, sabotages on you and
+  // in your hand, and the words over it before and between the vaults.
+  let hShown = '';
+  function renderHeist() {
+    const st = state.state;
+    const t = now();
+    const S = hPlay.S;
+    const r = rounds[state.round] || rounds[0];
+    const mine = me();
+    hView.look = mine || null;
+    const left = st === 'playing' ? Math.max(0, state.phaseEndsAt - t) : st === 'countdown' ? r.duration : 0;
+    $('#hTime').textContent = clockText(left);
+    $('#hTime').classList.toggle('low', st === 'playing' && left <= 10000);
+    $('#hVault').textContent = rounds.length === 1 ? 'ONE VAULT' : `VAULT ${state.round + 1}/${rounds.length}`;
+
+    // Your gold is yours at once; everyone else's is as the server last said.
+    const base = mine && S ? mine.roundScores.reduce((sum, x, i) => sum + (i < state.round ? x || 0 : 0), 0) : 0;
+    const gold = S ? base + S.gold : mine ? mine.score : 0;
+    const row = lockRows.find((x) => x.id === you);
+    if (row && S) {
+      row.score = gold;
+      row.guard = S.guard;
+      lockRows.sort((a, b) => b.score - a.score);
+    }
+    const place = lockRows.findIndex((x) => x.id === you);
+    const place2 = place >= 0 ? place : rankPlayers(players).findIndex((p) => p.id === you);
+    $('#hScore').textContent = gold;
+    $('#hRank').textContent = place2 >= 0 ? `#${place2 + 1}/${players.length}` : '';
+
+    const lock = S && heist ? LR.lockOf(heist, S.n) : null;
+    const target = S && options.skills && S.held.length ? LR.targetOf(lockRows, you, t) : null;
+    const near = place > 0 ? lockRows[place - 1] : lockRows.length > 1 && place === 0 ? lockRows[1] : null;
+    const rival = !near ? '' : near.score === gold ? `LEVEL WITH ${nameOf(near.id)}` : place > 0 ? `▲ ${nameOf(near.id)} +${near.score - gold}` : `▼ ${nameOf(near.id)} -${gold - near.score}`;
+    const fx = S ? LR.SABOTAGE_KEYS.filter((k) => LR.active(S, k, t)).map((k) => [k, Math.ceil((S.fx[k].until - t) / 1000)]) : [];
+    const jam = Boolean(S && t < S.jam);
+    const secs = Math.ceil(Math.max(0, state.phaseEndsAt - t) / 1000);
+    const fight = st === 'playing' && performance.now() - fightAt < 700;
+    const key = JSON.stringify([st, lock && S.n, S && S.pin, rival, fx, S && S.held, target, S && S.combo, jam, st === 'playing' ? fight : secs, place2]);
+    if (key === hShown) return;
+    hShown = key;
+
+    $('#hLock').innerHTML = '';
+    if (lock) $('#hLock').append(`LOCK ${S.n + 1} · ${LR.METALS[lock.metal]} `, el('b', { text: lock.kind === 'PLAIN' ? '' : `${lock.kind} ` }), `· ${S.pin}/${lock.pins} PINS`);
+    else $('#hLock').textContent = r.title;
+    $('#hRival').textContent = rival;
+    $('#hPick').classList.toggle('jam', jam);
+    $('#hPickKey').textContent = jam ? 'JAMMED!' : pcControls ? 'SPACE' : 'ON THE GOLD';
+
+    const box = $('#hFx');
+    box.innerHTML = '';
+    for (const [k, n] of fx) box.append(el('span', { style: `color:${LR.SABOTAGES[k].color}` }, [el('img', { src: Heist.iconURL(k), alt: '' }), `${LR.SABOTAGES[k].verb} ${n}`]));
+    const combo = S && st === 'playing' && S.combo >= 3;
+    $('#hCombo').classList.toggle('hidden', !combo);
+    if (combo) {
+      $('#hCombo').innerHTML = '';
+      $('#hCombo').append(el('b', { text: S.combo }), 'IN A ROW');
+    }
+
+    // The sabotage in your hand, and who it'd hit.
+    const sab = $('#hSab');
+    sab.classList.toggle('hidden', !options.skills);
+    const held = S ? S.held : [];
+    sab.classList.toggle('ready', held.length > 0 && Boolean(target));
+    sab.innerHTML = '';
+    if (held.length) {
+      sab.append(el('img', { src: Heist.iconURL(held[0]), alt: '' }),
+        el('span', { text: `${LR.SABOTAGES[held[0]].name} ▶ ${target ? nameOf(target).toUpperCase() : lockRows.filter((x) => x.here).length < 2 ? 'NOBODY HERE' : 'ALL GUARDED'}${pcControls ? ' (S)' : ''}` }));
+      for (const k of held.slice(1)) sab.append(el('span', { text: '+' }), el('img', { src: Heist.iconURL(k), alt: '' }));
+    } else sab.append(el('span', { text: 'HIT A BLUE BAR FOR A SABOTAGE' }));
+
+    // Over the lock: the countdown, GO, or how you stand between vaults.
+    let lines = null;
+    if (st === 'countdown') {
+      const how = pcControls ? 'Space: pick when it crosses the GOLD bar. Hold Shift: rush.' : 'Tap PICK when it crosses the GOLD bar. Hold RUSH to go faster.';
+      lines = [rounds.length === 1 ? 'LOCKPICK' : `VAULT ${state.round + 1}: ${r.name}${r.multiplier > 1 ? ` · GOLD x${r.multiplier}` : ''}`, secs > 3 ? 'READY?' : String(Math.max(1, secs)),
+        `${how}${options.skills ? ' BLUE bars give you a sabotage.' : ''} Miss, and you jam!`];
+    } else if (fight) lines = ['', 'PICK!', ''];
+    else if (st === 'intermission') {
+      const next = rounds[state.round + 1];
+      lines = [`VAULT ${state.round + 1} CLEARED!`, `#${place2 + 1}`, `+${mine ? mine.roundScores[state.round] || 0 : 0} gold · ${mine ? mine.score : 0} in all${next ? ` · ${next.title} in ${secs}` : ''}`];
+    }
+    $('#hOver').classList.toggle('hidden', !lines);
+    if (lines) lines.forEach((text, i) => { $(`#hO${i + 1}`).textContent = text; });
+  }
+  if (pcControls) $('#hRushKey').textContent = 'HOLD SHIFT';
 
   $('#btnTeam').onclick = () => {
     switchingTo = 1 - myTeam();

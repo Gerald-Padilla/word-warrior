@@ -12,6 +12,8 @@
   const artyView = new ArtyView($('#artyCanvas'), { now });
   const AR = window.Arty;
   const BR = window.BrawlRules;
+  const heistView = new Heist.HeistView($('#heistCanvas'), { now });
+  const LR = window.LockRules;
 
   let code = null;
   let rounds = [];
@@ -30,6 +32,7 @@
   let draw = null; // draw battle: the turn (see drawOf on the server)
   let brawl = null; // duel: { layout, start, endsAt, bossAt }
   let arty = null; // artillery: whose turn, the wind, every hero (see stateOf in artillery.js)
+  let heist = null; // lockpick: the vault being cracked (see stateOf in heist.js)
   let brawlBoss = false; // duel: the Dragon King is in the arena (his music plays)
   let pushedOptions = false;
   let lastCount = 0;
@@ -86,6 +89,7 @@
   });
   socket.on('player:emote', ({ id, e }) => {
     arena.emote(id, e);
+    heistView.emote(id, e);
     Sfx.play('emote');
     const tile = document.querySelector(`.hero-tile[data-id="${id}"]`);
     if (tile) {
@@ -406,6 +410,24 @@
       Music.play(musicFor(state.state, rounds[state.round]));
     }
   };
+  // Lockpick: the locks as they change, and everyone's gold.
+  socket.on('heist:up', (up) => heistView.update(up));
+  socket.on('heist:board', (list) => {
+    for (const [id, score, opened] of list) {
+      const p = players.find((x) => x.id === id);
+      if (p) Object.assign(p, { score, opened });
+    }
+    scheduleBoard();
+  });
+  heistView.onNews = (n) => {
+    if (n.type === 'pin') Sfx.play(n.perfect ? 'reveal' : 'tick');
+    else if (n.type === 'open') Sfx.play('award');
+    else if (n.type === 'miss') Sfx.play('miss');
+    else if (n.type === 'sab') {
+      Sfx.play('shoot');
+      setTimeout(() => Sfx.play('boom'), 500);
+    }
+  };
   // Artillery: the active hero's aim, shots to play out, items, turns that ran out.
   socket.on('arty:pos', (p) => artyView.onPos(p));
   socket.on('arty:jump', (j) => artyView.onJump(j));
@@ -495,6 +517,7 @@
     arena.setPlayers(list);
     brawlView.setPlayers(list);
     artyView.setPlayers(list);
+    heistView.setPlayers(list);
     if (list.length > lastCount && state.state === 'lobby') Sfx.play('join');
     lastCount = list.length;
     renderRoster();
@@ -580,6 +603,8 @@
       $('#startHint').textContent = `${players.length} hero${players.length === 1 ? '' : 'es'} ready. Each fights their own monsters; the last one standing wins!`;
     } else if (mode === 'brawl' && players.length) {
       $('#startHint').textContent = `${players.length} hero${players.length === 1 ? '' : 'es'} ready. Phones become controllers: left thumb moves, right thumb attacks!`;
+    } else if (mode === 'heist' && players.length) {
+      $('#startHint').textContent = `${players.length} thie${players.length === 1 ? 'f' : 'ves'} ready. Everyone picks their own lock, all at once${players.length === 1 ? '. Sabotage needs a rival' : ''}!`;
     } else {
       $('#startHint').textContent = players.length
         ? `${players.length} hero${players.length === 1 ? '' : 'es'} ready. Start when everyone is in!`
@@ -704,6 +729,7 @@
     easy: 'The slime swarm has been squished!',
     medium: 'The bat storm has been grounded!',
     hard: 'The skull inferno is extinguished!',
+    heist: 'On to the next vault: harder locks, more gold!',
     boss: 'The Dragon King has fallen!',
   };
 
@@ -753,6 +779,10 @@
     // Duel: a new fight starts with an empty arena.
     arty = s.arty || null;
     artyView.setState(arty, s.craters || null);
+    // Lockpick: a new vault starts everyone on its first lock (a snapshot brings the locks as they are).
+    heist = s.heist || null;
+    if (heist) heistView.setVault(heist);
+    if (heist && s.locks) heistView.setLocks(s.locks);
     const prevBrawl = brawl;
     brawl = s.brawl || null;
     if (brawl) brawlView.setLayout(brawl.layout);
@@ -777,7 +807,11 @@
     const fieldUp = artyOn && fighting;
     show('#brawlCanvas', arenaUp);
     show('#artyCanvas', fieldUp);
-    show('#arena', !arenaUp && !fieldUp);
+    const vaultUp = mode === 'heist' && (fighting || st === 'intermission');
+    show('#heistCanvas', vaultUp);
+    show('#arena', !arenaUp && !fieldUp && !vaultUp);
+    heistView.active = vaultUp;
+    if (vaultUp && !heist && r) heistView.setIdle((st === 'intermission' && rounds[s.round + 1] ? rounds[s.round + 1] : r).tier || 0, options.level);
     brawlView.active = arenaUp;
     artyView.active = fieldUp;
 
@@ -833,6 +867,14 @@
       $('#bDiff').textContent = `${clock(r.duration)} · ${String(options.level || 'normal').toUpperCase()}`;
       $('#bDiff').className = 'b-diff d-boss';
       $('#bTitle').textContent = 'Your phone is your controller: left thumb moves, right thumb attacks (drag to aim). Most points wins!';
+    } else if (r && mode === 'heist') {
+      const many = rounds.length > 1;
+      $('#hudRound').textContent = `LOCKPICK · ${many ? `VAULT ${s.round + 1} OF ${rounds.length}` : 'ONE VAULT'}`;
+      $('#hudTitle').textContent = `${r.title}${r.multiplier > 1 ? ` · gold x${r.multiplier}` : ''} · gold bar: pin · blue bar: ${options.skills ? 'sabotage' : 'bonus'}${paceNote(' · ')}`;
+      $('#bRound').textContent = many ? `LOCKPICK · VAULT ${s.round + 1}` : 'LOCKPICK';
+      $('#bDiff').textContent = r.name;
+      $('#bDiff').className = `b-diff ${['d-hard', 'd-medium', 'd-gold'][s.round] || 'd-hard'}`;
+      $('#bTitle').textContent = `Tap when the pick crosses the GOLD bar; hold RUSH to spin it faster. Miss, and you jam! ${options.skills ? 'BLUE bars give you a sabotage for whoever\'s ahead.' : 'Most gold wins!'}`;
     } else if (r && mode === 'royale') {
       // No rounds: the stage changes as the battle goes on (the line under it counts down in tick()).
       arena.setTheme(r.monster);
@@ -862,7 +904,7 @@
     if (st === 'playing' && prev === 'countdown' && !drawOn) {
       Sfx.play('go');
       show('#banner', true);
-      $('#bCount').textContent = 'FIGHT!';
+      $('#bCount').textContent = mode === 'heist' ? 'PICK!' : 'FIGHT!';
       setTimeout(() => { if (state.state === 'playing') show('#banner', false); }, 700);
       if (r && r.key === 'boss') {
         Sfx.play('roar');
@@ -901,6 +943,8 @@
       if (mode === 'brawl') brawlView.setReserve(hudH, fighting ? board.offsetWidth + 28 : 0);
     }
     artyView.reserveTop = hudH + barH;
+    heistView.reserveTop = hudH;
+    heistView.reserveRight = fighting && mode === 'heist' ? board.offsetWidth + 28 : 0;
     $('#inter').style.paddingTop = `${hudH + barH + 20}px`;
     if (!below) {
       $('#board').style.top = `${hudH + gap + 2}px`;
@@ -919,15 +963,22 @@
   // Duel: how to play, on the big screen for everyone in the room to read before the fight.
   function renderHowTo() {
     const box = $('#howTo');
-    const on = mode === 'brawl' || artyMode();
+    const on = mode === 'brawl' || artyMode() || mode === 'heist';
     show('#howTo', on);
     const flood = floodTurn();
-    const key = `${mode}${artyFfaOn() ? ':ffa' : ''}${artyMode() ? `:${flood}` : ''}`;
+    const key = `${mode}${artyFfaOn() ? ':ffa' : ''}${artyMode() ? `:${flood}` : ''}${mode === 'heist' ? `:${Boolean(options.skills)}` : ''}`;
     if (!on || box.dataset.mode === key) return;
     box.dataset.mode = key;
     box.innerHTML = '';
     const castle = mode === 'castle';
-    const tips = artyMode() ? [
+    const tips = mode === 'heist' ? [
+      ['PICK', 'Tap as the pick crosses the GOLD bar. Bright middle: PERFECT, double gold (PC: Space)'],
+      ['OPEN', 'Set every pin to open it. First one through gets extra gold'],
+      ['SLIP', 'Miss and your pick jams for a moment, and your combo is gone'],
+      ['RUSH', 'Hold RUSH to spin the pick nearly twice as fast (PC: Shift)'],
+      options.skills ? ['SABOTAGE', 'Hit a BLUE bar to get one, then throw it at the rival just ahead (PC: S)'] : ['BLUE BARS', 'A little extra gold, if you can hit one on the way'],
+      ['LOCKS', 'TWIST turns the pick round after every pin. DRIFT slides the bars'],
+    ] : artyMode() ? [
       castle ? ['BUILD', `First, ${AR.CASTLE.per} blocks each: tap your side of the field to drop one, then DONE`] : null,
       artyFfaOn() ? ['MOVE', 'Walk and JUMP. Trampolines throw you up onto a perch; walk into a portal to come out of its twin']
         : ['MOVE', 'On your turn, ◀ ▶ walk a little and JUMP out of holes (PC: arrows, J). Each pet moves its own way'],
@@ -984,6 +1035,13 @@
         flood ? `SUDDEN DEATH FROM TURN ${flood}` : 'NO FLOOD, NO SUDDEN DEATH',
         el('small', { text: `${flood ? 'Then the water rises and shots hit harder every turn' : 'The battle goes on'}, until ${ffa ? 'one hero is left' : 'a team falls'}` }),
       ]));
+      return;
+    }
+    if (mode === 'heist') {
+      rounds.forEach((r, i) => box.append(el('div', { class: `round-chip ${['hard', 'medium', 'easy'][i] || 'hard'}` }, [
+        rounds.length === 1 ? 'ONE VAULT' : `${i + 1} · ${r.title.replace('The ', '').toUpperCase()}`,
+        el('small', { text: `${Math.round(r.duration / 1000)} seconds · gold x${r.multiplier}${pace}` }),
+      ])));
       return;
     }
     if (mode === 'brawl') {
@@ -1074,7 +1132,7 @@
     // Artillery and castle: the battlefield, and when it floods (the buttons say which turn that is).
     show('#segMap', artyMode());
     show('#segFlood', artyMode());
-    $('#opts').classList.toggle('six', artyMode());
+    $('#opts').classList.toggle('six', artyMode() || mode === 'heist');
     $('#howTo').classList.toggle('long', artyMode());
     if (artyMode()) {
       const map = pickedMap();
@@ -1104,7 +1162,13 @@
     const offInArty = ['streaks', 'specials', 'boss', 'perks'];
     for (const k of ['streaks', 'specials', 'boss', 'perks', 'skills']) {
       const b = $(`.opt[data-opt="${k}"]`);
-      b.classList.toggle('hidden', mode === 'draw' || (mode === 'brawl' && offInDuel.includes(k)) || (artyMode() && offInArty.includes(k)));
+      b.classList.toggle('hidden', mode === 'draw' || (mode === 'brawl' && offInDuel.includes(k)) || (artyMode() && offInArty.includes(k))
+        || (mode === 'heist' && ['streaks', 'specials', 'boss'].includes(k)));
+      if (mode === 'heist') {
+        b.title = { perks: 'Each class has its own lockpick perk (shown on the phones).', skills: 'Sabotage: blue bars give you oil, rust, smoke or a spring to throw at a rival. Off: a plain race.' }[k] || '';
+        b.classList.remove('na');
+        continue;
+      }
       if (artyMode() && k === 'skills') {
         b.title = 'Special shots: each class has one; it charges as you hit and get hit.';
         b.classList.remove('na');
@@ -1128,16 +1192,27 @@
       b.title = 'Not in a draw battle: everyone just draws and guesses.';
     }
     // A battle royale is one battle that keeps going, so it has no game length to pick.
-    $('#btnWords').classList.toggle('hidden', mode === 'brawl' || artyMode());
+    $('#btnWords').classList.toggle('hidden', mode === 'brawl' || artyMode() || mode === 'heist');
+    // The same switch, named for what it does in this mode.
+    const swap = { perks: ['CLASS PERKS', 'Each class has its own lockpick perk'], skills: ['SABOTAGE', 'Blue bars give you dirty tricks for your rivals'], awards: ['AWARDS', 'Master Thief, Saboteur and more'] };
+    for (const [k, text] of Object.entries(swap)) {
+      const b = $(`.opt[data-opt="${k}"]`);
+      const small = b.querySelector('small');
+      if (!b.dataset.label) Object.assign(b.dataset, { label: b.firstChild.textContent, about: small.textContent });
+      b.firstChild.textContent = mode === 'heist' ? text[0] : b.dataset.label;
+      small.textContent = mode === 'heist' ? text[1] : b.dataset.about;
+    }
     const seg = $('#segLength');
     // (Nor does an artillery battle that floods right away, or never: the length only moves the flood.)
     seg.classList.toggle('na', mode === 'royale' || (artyMode() && ['start', 'never'].includes(options.flood)));
     seg.title = mode === 'royale' ? 'A battle royale has no rounds: it goes on until one hero is left.'
+      : mode === 'heist' ? 'A full game is three vaults of a minute each, worth more and more; one round is a single 90-second vault.'
       : mode === 'brawl' ? 'A full duel is a 4-minute fight (with the Dragon King at the end); one round is 2 minutes.'
         : artyMode() ? `The battle goes on until ${artyFfaOn() ? 'one hero is left' : 'a team is wiped out'}. One round floods sooner than a full game (see FLOOD).`
       : mode === 'draw' ? 'A full game: everyone draws twice. One round: everyone draws once.'
         : 'A full game climbs from easy to hard; one round plays just the round that matches the difficulty';
     $('#segLevel').title = mode === 'draw' ? 'How long each drawing lasts: easy 100 seconds, normal 80, hard 60'
+      : mode === 'heist' ? 'Easy: slower picks, wider bars. Hard: faster picks, narrower bars'
       : mode === 'brawl' ? 'Easy: fewer monsters, softer hits. Hard: more of them, hitting harder'
         : artyMode() ? `Easy: light wind, ${(AR.LEVELS.easy.turnMs + (artyFfaOn() ? 0 : AR.TOGETHER.ms)) / 1000} seconds to aim. Hard: strong wind, ${(AR.LEVELS.hard.turnMs + (artyFfaOn() ? 0 : AR.TOGETHER.ms)) / 1000} seconds`
       : 'Easy: words fall slower and come less often. Hard: faster and more at once';
@@ -1243,7 +1318,7 @@
 
   function renderInter() {
     const r = state.round;
-    $('#iTitle').textContent = `ROUND ${r + 1} COMPLETE!`;
+    $('#iTitle').textContent = mode === 'heist' ? `VAULT ${r + 1} CLEARED OUT!` : `ROUND ${r + 1} COMPLETE!`;
     $('#iSub').textContent = teams
       ? `${TEAMS[0].name} ${teams[0].hp} HP  ·  ${TEAMS[1].name} ${teams[1].hp} HP`
       : ROUND_OUTRO[rounds[r]?.key] || '';
@@ -1302,9 +1377,9 @@
         heroImg(p),
         el('div', { class: 'nm', style: teamStyle(p) }, nameParts(p)),
         rec ? el('div', { class: 'rec blink', text: rec.rank === 1 ? 'NEW HIGH SCORE!' : `HALL OF FAME #${rec.rank}` }) : null,
-        el('div', { class: 'sc', text: `${p.score} PTS` }),
+        el('div', { class: 'sc', text: `${p.score} ${mode === 'heist' ? 'GOLD' : 'PTS'}` }),
         el('div', { class: 'ko', text: ry ? (p.out ? `${p.kills} SLAIN · OUT` : `${p.kills} SLAIN · ${p.hp} HP LEFT`)
-          : mode === 'draw' ? `${p.kills} GUESSED` : mode === 'brawl' ? `${p.kills} KO · ${p.slain || 0} SLAIN` : artyMode() ? `${p.kills} KO`
+          : mode === 'draw' ? `${p.kills} GUESSED` : mode === 'brawl' ? `${p.kills} KO · ${p.slain || 0} SLAIN` : mode === 'heist' ? `${p.kills} LOCK${p.kills === 1 ? '' : 'S'} OPENED` : artyMode() ? `${p.kills} KO`
             : `${p.kills} ${tb ? 'WORDS' : 'MONSTERS SLAIN'}` }),
         el('div', { class: 'block', text: idx + 1 }),
       ]);
@@ -1410,7 +1485,7 @@
       if (next) {
         $('#iNext').innerHTML = '';
         $('#iNext').append(
-          'NEXT: ', el('b', { text: `ROUND ${state.round + 2} · ${next.name}` }),
+          'NEXT: ', el('b', { text: `${mode === 'heist' ? 'VAULT' : 'ROUND'} ${state.round + 2} · ${next.name}` }),
           ` — ${next.title} (x${next.multiplier}) in ${Math.ceil(left / 1000)}s`,
         );
       }

@@ -57,7 +57,8 @@ Above the options in the lobby, the host picks two things (remembered on that co
   have more words to score. In a draw battle, difficulty sets the drawing time (100, 80 or 60 seconds), and
   **GAME** sets how many times everyone draws (twice, or once). In artillery and castle, **GAME** and **FLOOD** set when sudden death starts (see *Artillery*) and difficulty sets the wind and the
   time to aim (30, 25 or 20 seconds for a team; 25, 20 or 15 for a hero alone in a free for all). In a duel, **GAME** sets the fight's length
-  (4 minutes or 2) and difficulty sets the monsters.
+  (4 minutes or 2) and difficulty sets the monsters. In lockpick, **GAME** plays three vaults or one, and
+  difficulty sets how fast the picks run and how wide the bars are (see *Lockpick*).
 
 The lobby shows the rounds the game will play, and every phone shows the host's pick in its lobby. A one-round
 team battle starts each team with HP to match that round (so a knockout is still on the cards). Solo quests
@@ -592,6 +593,66 @@ Players split into Red Dragons and Blue Griffins, as in an artillery team battle
   and firing together, with ghosts, power-ups, sudden death and the rest. Castles are built on the team
   battlefields with ground all the way across (no bottomless drops).
 
+## Lockpick
+
+A timing race with no typing, like the lock-picking mini-games in other games but with our own art and rules,
+and everyone playing at once. Pick **LOCKPICK** in the host lobby (one hero is enough to try it). Every hero
+gets their own lock on their phone, and the big screen shows every lock live.
+
+- **Pick.** A pick runs round your lock. Tap **PICK** (or the lock itself; on a PC, Space or Enter) while it's
+  over the **gold bar** to set a pin. The bright middle of the bar is a **PERFECT**: double gold. Set every
+  pin and the lock opens; a harder one swings in.
+- **Slip.** Tap anywhere else and your pick **jams**: for about a second you can't pick and it crawls, and
+  your combo is gone. A tap a hair late still counts, since screens and fingers lag a little.
+- **Rush.** Hold **RUSH** (PC: Shift) and the pick spins 1.8 times as fast. Great on a long way round,
+  risky near the bar.
+- **Harder locks.** Each lock is faster, with narrower bars and more pins (3 to 6), and the metal changes
+  from iron through copper, bronze, silver, gold and ruby to obsidian. **TWIST** locks turn the pick round
+  after every pin, **DRIFT** locks slide their bars about, and **MASTER** locks do both.
+- **Sabotage.** Now and then a **blue bar** sits on the way to the gold. Hit it (it doesn't count as a pin)
+  and you get a sabotage to throw, up to two at a time. Tap the sabotage button (PC: S) and it hits **the
+  rival just ahead of you** on the leaderboard (or the next one up if they've just been hit, or the one
+  below if nobody above can be). Your phone says who it'll hit before you throw it.
+
+  | Sabotage | What it does to them | For |
+  |---|---|---|
+  | **OIL** | Their pick slips round half as fast again | 6 s |
+  | **RUST** | Their bars shrink to half the width | 6 s |
+  | **SMOKE** | They only see the bars near their pick | 7 s |
+  | **SPRING** | Their pick keeps jumping into reverse | 5 s |
+
+  It lands a quarter of a second after it's thrown, their phone and the big screen both show it, and
+  nobody can hit that hero again until 4 seconds after it wears off.
+- **Gold.** A pin is 10 (a perfect 20), plus 2 for every pin in a row before it (up to +20). Opening a lock
+  is 40, plus 10 for each step harder it is, and the first hero to open each lock gets +25. A blue bar is
+  +10 (+25 if you're already carrying two), a sabotage that lands +15. Everything is multiplied by the vault's multiplier.
+- **Vaults.** A full game is three vaults of 60 seconds: **COPPER** (gold x1), **SILVER** (harder locks,
+  x2) and **GOLD** (the hardest, x3). One round is a single 90-second vault. Gold adds up across the vaults;
+  between them everyone sees the standings, and players can send emotes.
+- **Difficulty** sets how fast the picks run and how wide the bars are (easy: slower and wider; hard: faster
+  and narrower).
+- **Class perks** (the **CLASS PERKS** option), one for every two classes:
+
+  | Perk | Classes | What it does |
+  |---|---|---|
+  | **STEADY WRIST** | Knight, Barbarian | A miss jams you for half as long |
+  | **DIRTY TRICKS** | Wizard, Necromancer | Your sabotages last 40% longer |
+  | **KEEN EYE** | Archer, Ninja | The perfect part of each gold bar is half as big again |
+  | **GREED** | Rogue, Pirate | +25% gold for every lock you open |
+  | **WARDED** | Cleric, Druid | Sabotages on you last 40% shorter |
+  | **RHYTHM** | Bard, Valkyrie | Your combo bonus grows twice as fast, and higher |
+
+- **Options.** **SABOTAGE** (the skills switch, renamed in this mode) turns blue bars into sabotages; off,
+  blue bars are just a little extra gold (+25). Streaks, special words, the boss and my words don't apply.
+- **On the big screen:** every hero's lock with their name, gold and lock number, the leader's crown, the
+  sabotages flying between locks, perfects and opened locks popping up, and the latest news under the
+  leaderboard. With a big crowd the locks get smaller to fit.
+- **No lag to aim around.** Your phone runs the same rules as the server, so the pick reacts the instant you
+  tap. The server checks every tap at the moment it was made and has the last word.
+- **Awards** (the **AWARDS** option): Master Thief (most locks), Perfectionist (most perfects), Steady Hands
+  (best share of taps on the bar), Smooth Operator (longest run without a slip), Saboteur (most sabotages
+  landed) and First Through the Door (most locks opened first). Lockpick games don't go in the Hall of Fame.
+
 ## PC, tablet and phone
 
 Both pages adjust to the screen they're on.
@@ -750,6 +811,8 @@ In a draw battle, bots scribble on their turn and guess words, verbs, animals, c
 In a duel, bots chase the nearest foe, keep to their class's range, grab power-ups close by and use their skill.
 In artillery, a bot on its turn tries angles and powers against the ground, aims at the nearest enemy and fires, a little off
 like a person (it uses SHOT 2 now and then, and its special shot when it's ready).
+In lockpick, bots tap a little early or late like a person (some are steadier than others), rush on the long way
+round and throw their sabotages.
 
 ## Tuning
 
@@ -773,7 +836,9 @@ their trampolines and portals), ghosts, turns and points) are in `public/js/arty
 Everything about a duel is in
 `public/js/brawl-rules.js`: the class kits (HP, speed, attack, perk and skill), the perks' and skills' numbers
 (`PERK`, `SKILL`), the monsters and when they come (`MONSTERS`, `MOB_WAVES`), power-ups and kegs, the arena layouts
-(`LAYOUTS`), the fight's length, respawn time and points.
+(`LAYOUTS`), the fight's length, respawn time and points. Lockpick's numbers (the vaults, how locks get harder,
+rush, jams, gold, how often blue bars come, the sabotages and the class perks) are at the top of
+`public/js/lock-rules.js`.
 
 ## Files
 
@@ -784,6 +849,9 @@ Everything about a duel is in
 - `artillery.js`: artillery on the server: the turns, walking, and working out every shot
 - `public/js/arty-rules.js`: artillery's rules, shared by the server and the screens (the ground, flight, shots)
 - `public/js/artillery.js`: the artillery battlefield on screen (big screen and phones) and the phone's turn controls
+- `heist.js`: lockpick on the server: everyone's locks, firsts, and who a sabotage hits
+- `public/js/lock-rules.js`: lockpick's rules, shared by the server and the phones (the locks, picking, gold, sabotages)
+- `public/js/heist.js`: lockpick on screen: the phone's lock and the big screen's wall of locks
 - `data/highscores.json`: saved Hall of Fame (created after the first finished game)
 - `words.js`: easy / medium / hard word pools
 - `draw-words.js`: draw battle everyday things (easy / medium / hard)

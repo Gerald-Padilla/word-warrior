@@ -10,6 +10,7 @@ const DRAW_VERBS = require('../draw-verbs');
 const DRAW_ANIMALS = require('../draw-animals');
 const BR = require('../public/js/brawl-rules');
 const AR = require('../public/js/arty-rules');
+const LR = require('../public/js/lock-rules');
 
 // Draw battle: bots can't see the drawing, so they guess words (verbs, animals, characters, titles, food and people too,
 // by the name before any "|") from every category's lists that fit the blanks and any letters filled in
@@ -58,6 +59,8 @@ for (let i = 0; i < count; i++) {
       if (res.ok) {
         me = res.you;
         trackTeam(res.snapshot.players);
+        const mine = (res.snapshot.locks || [])[0];
+        if (mine) vault = { R: res.snapshot.heist, S: mine[1] }; // a lockpick game already under way
         // Say hello in the lobby chat now and then.
         if (res.snapshot.state === 'lobby' && Math.random() < 0.6) {
           setTimeout(() => socket.emit('chat:send', { text: LINES[Math.floor(Math.random() * LINES.length)] }, () => {}), 800 + Math.random() * 5000);
@@ -276,6 +279,53 @@ for (let i = 0; i < count; i++) {
     for (let k = 1; k <= 4; k++) setTimeout(() => socket.emit('arty:charge', { power: Math.round((power * k) / 4) }), think + k * 250);
     setTimeout(() => socket.emit('arty:fire', { angle: shot.angle, face, power, shot: special ? 'special' : alt ? 'two' : 'one' }, () => {}), think + 1100);
   }
+
+  // Lockpick: watch our own lock, tap when the pick's over a bar (a little early or late, like a person),
+  // rush the long stretches, and throw a sabotage soon after getting one.
+  let vault = null; // { R, S }
+  let lockSeq = 0;
+  let lockBusy = 0;
+  let aimed = ''; // the bar we've made up our mind about: one tap each
+  let throwAt = 0;
+  const slip = 18 + Math.random() * 45; // how many ms off this bot's taps tend to be
+  const lockAct = (k) => {
+    lockSeq += 1;
+    socket.emit('heist:act', { n: lockSeq, k, t: Date.now() }, (ack) => {
+      if (vault && ack && ack.ok && ack.n === lockSeq) vault.S = ack.S;
+    });
+  };
+  socket.on('room:state', (s) => {
+    if (!s.heist) vault = null;
+    else if (!vault || vault.R.seed !== s.heist.seed) vault = { R: s.heist, S: LR.create(s.heist, s.heist.start) };
+  });
+  socket.on('heist:hex', (h) => { if (vault) vault.S.fx[h.kind] = { from: h.from, until: h.until }; });
+  setInterval(() => {
+    if (!vault) return;
+    const now = Date.now();
+    const { R, S } = vault;
+    if (now >= R.endsAt || now < lockBusy || now < S.hold || now < S.jam) return;
+    if (S.held.length && !throwAt) throwAt = now + 800 + Math.random() * 3000;
+    if (S.held.length && now > throwAt) {
+      throwAt = 0;
+      lockBusy = now + 250;
+      lockAct('sab');
+      return;
+    }
+    const lock = LR.lockOf(R, S.n);
+    const a = LR.angleAt(S, R, now);
+    const v = LR.pace(S, R, lock, now);
+    if (!v) return;
+    const away = (bar) => LR.norm((LR.barAt(R, lock, bar, now) - a) * Math.sign(v)) / Math.abs(v); // ms until we're over it
+    const bars = [S.bar].concat(S.blue === null ? [] : [S.blue]).map((bar) => ({ bar, ms: away(bar) })).sort((x, y) => x.ms - y.ms);
+    const next = bars[0];
+    if (!S.rush && next.ms > 900 && Math.random() < 0.05) { lockBusy = now + 120; lockAct('rush'); return; }
+    if (S.rush && next.ms < 350) { lockBusy = now + 120; lockAct('calm'); return; }
+    const key = `${S.n}:${S.pin}:${next.bar}`;
+    if (next.ms > 120 || (aimed === key && S.misses === 0)) return;
+    aimed = key;
+    lockBusy = now + 400;
+    setTimeout(() => lockAct('pick'), Math.max(0, next.ms + (Math.random() - 0.5) * 2 * slip));
+  }, 25);
 
   socket.on('room:state', (s) => {
     trackTeam(s.players);

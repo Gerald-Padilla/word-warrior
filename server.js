@@ -21,6 +21,8 @@ const BRAWL = require('./brawl');
 const BRAWL_RULES = require('./public/js/brawl-rules');
 const ARTY = require('./artillery');
 const ARTY_RULES = require('./public/js/arty-rules');
+const HEIST = require('./heist');
+const LOCK_RULES = require('./public/js/lock-rules');
 
 const PORT = Number(process.env.PORT) || 3000;
 // Render sets RENDER and RENDER_EXTERNAL_URL; there the only address phones can reach is the public one.
@@ -64,6 +66,9 @@ const SLOW_FACTOR = 1.6; // Slow Time: attacks coming at your team take this muc
 const HASTE_FACTOR = 0.6; // Haste: your team's attacks fly this much faster
 const POTION_HEAL = 0.15; // Health Potion: share of max HP restored
 const MAX_PLAYERS = 60;
+const MODES = ['ffa', 'teams', 'royale', 'draw', 'brawl', 'artillery', 'castle', 'heist'];
+const WORDLESS = ['draw', 'brawl', 'artillery', 'castle', 'heist']; // modes with no falling words to type
+const HEIST_BOARD_MS = 400; // lockpick: how often every screen hears everyone's gold
 const CLASSES = ['knight', 'wizard', 'archer', 'rogue', 'cleric', 'barbarian', 'ninja', 'necromancer', 'druid', 'pirate', 'bard', 'valkyrie'];
 const COLOR_COUNT = 8;
 const SKIN_COUNT = 4;
@@ -301,6 +306,7 @@ const BUILD = (() => {
   hash.update(fs.readFileSync(__filename));
   hash.update(fs.readFileSync(path.join(__dirname, 'brawl.js'))); // the duel's snapshots are read by the pages
   hash.update(fs.readFileSync(path.join(__dirname, 'artillery.js'))); // ...and artillery's shots
+  hash.update(fs.readFileSync(path.join(__dirname, 'heist.js'))); // ...and lockpick's taps
   return hash.digest('hex').slice(0, 12);
 })();
 app.get('/build.js', (req, res) => {
@@ -464,10 +470,11 @@ function createRoom(solo = false, daily = false) {
     draw: null, // draw battle: whose turn it is, the word, the drawing so far (see beginDraw)
     brawl: null, // duel: the arena fight (see brawl.js)
     arty: null, // artillery: the battlefield and whose turn it is (see artillery.js)
+    heist: null, // lockpick: everyone's locks in the vault being cracked (see heist.js)
     iceUntil: 0, // special words: everything falls slower until then
     summary: null, // finished: { stats, awards }
     chat: [], // lobby chat: { id, by, name, color, text, at }, oldest first
-    mode: 'ffa', // or 'teams', 'royale', 'draw', 'brawl' (duel), 'artillery', 'castle'
+    mode: 'ffa', // or 'teams', 'royale', 'draw', 'brawl' (duel), 'artillery', 'castle', 'heist' (lockpick)
     hostToken: token(),
     hostSocketId: null,
     players: new Map(),
@@ -514,6 +521,11 @@ function roundsFor(room) {
     return [{ key: 'artillery', name: castle ? 'CASTLE' : 'ARTILLERY', title: castle ? 'Castle' : 'Artillery', monster: 'bat', multiplier: 1, duration: 0,
       level: o.level, castle, turns: ARTY_RULES.suddenTurn({ length: o.length, flood: o.flood, together: team }),
       time: (ARTY_RULES.LEVELS[o.level] || ARTY_RULES.LEVELS.normal).turnMs + (team ? ARTY_RULES.TOGETHER.ms : 0) }];
+  }
+  // Lockpick: a vault a round, each harder and worth more than the last.
+  if (room.mode === 'heist') {
+    return LOCK_RULES.vaultsFor(o.length).map((v) => ({ key: 'heist', name: v.name, title: v.title, monster: 'slime', multiplier: v.multiplier,
+      duration: v.duration, tier: v.tier, level: o.level }));
   }
   // Duel: one timed fight in the arena (4 minutes, or 2 for one round).
   if (room.mode === 'brawl') {
@@ -564,11 +576,12 @@ function publicOptions(room) {
 function stateOf(room) {
   return {
     state: room.state, round: room.round, phaseEndsAt: room.phaseEndsAt,
-    rounds: room.rounds.map(({ key, name, title, monster, duration, multiplier, at, damage, time, turns }) => ({ key, name, title, monster, duration, multiplier, at, damage, time, turns })),
+    rounds: room.rounds.map(({ key, name, title, monster, duration, multiplier, at, damage, time, turns, tier }) => ({ key, name, title, monster, duration, multiplier, at, damage, time, turns, tier })),
     players: [...room.players.values()].map(publicPlayer), records: room.records,
     mode: room.mode, teams: room.teams, winner: room.winner, ko: room.ko, effects: room.effects,
     options: publicOptions(room), boss: room.boss, iceUntil: room.iceUntil, summary: room.summary, daily: room.daily,
     royale: royaleOf(room), draw: drawOf(room), brawl: brawlOf(room), arty: room.arty ? ARTY.stateOf(room.arty) : null,
+    heist: room.heist ? HEIST.stateOf(room.heist) : null,
   };
 }
 
@@ -582,6 +595,11 @@ function snapshot(room, player = null) {
   if (D) Object.assign(snap, { strokes: D.strokes, feed: D.feed, secret: player ? drawSecret(room, player) : null });
   if (room.brawl) snap.brawlShots = BRAWL.liveShots(room.brawl);
   if (room.arty) snap.craters = room.arty.craters;
+  // Lockpick: your own lock, or (the big screen) everyone's.
+  if (room.heist) {
+    const mine = player && room.heist.heroes.get(player.id);
+    Object.assign(snap, { locks: player ? (mine ? [[player.id, mine.S]] : []) : [...room.heist.heroes].map(([id, h]) => [id, h.S]), lockBoard: HEIST.board(room.heist) });
+  }
   return snap;
 }
 
@@ -681,6 +699,7 @@ function startGame(room) {
   room.draw = null;
   room.brawl = null;
   room.arty = null;
+  room.heist = null;
   if (isArty(room) && !artyFfaOn(room)) balanceTeams(room, false);
   // Duel: the arena is picked now, so the countdown can show it.
   room.brawlLayout = room.mode === 'brawl' ? Math.floor(Math.random() * BRAWL_RULES.LAYOUTS.length) : null;
@@ -712,7 +731,7 @@ function beginPlaying(room) {
   room.hits = [[], []]; // team battle: damage each team took this round, latest last
   room.stream = newStream(Date.now() + 200);
   // A draw battle has no falling words (and its rounds have no word pool of their own).
-  room.stream.pool = ['draw', 'brawl', 'artillery', 'castle'].includes(room.mode) ? [] : poolFor(room, cfg);
+  room.stream.pool = WORDLESS.includes(room.mode) ? [] : poolFor(room, cfg);
   if (room.daily) {
     // Same words, places and timings for everyone today: a fixed word order and a fresh seed each round.
     const seed = hashStr(`${room.daily}:${room.round}`);
@@ -735,6 +754,7 @@ function beginPlaying(room) {
   else if (room.mode === 'draw') beginDraw(room, Date.now());
   else if (room.mode === 'brawl') beginBrawl(room, Date.now(), cfg);
   else if (isArty(room)) beginArty(room, Date.now());
+  else if (room.mode === 'heist') beginHeist(room, Date.now(), cfg);
   else setPhase(room, 'playing', cfg.duration, () => endRound(room));
   clearInterval(room.ticker);
   // A duel steps every BRAWL_RULES.TICK_MS; checking twice as often keeps its snapshots evenly spaced.
@@ -748,6 +768,7 @@ function endRound(room) {
     syncBrawl(room);
     room.brawl = null;
   }
+  if (room.heist) endHeist(room);
   room.words.clear();
   io.to(channel(room)).emit('word:clear');
   if (room.round >= room.rounds.length - 1) {
@@ -838,6 +859,24 @@ function summarize(room) {
     }
     return { stats, awards };
   }
+  // Lockpick: no typing either. `words` is locks opened, `acc` how many taps found a bar.
+  if (room.mode === 'heist') {
+    for (const p of list) {
+      const s = p.stats;
+      const taps = (s.lockHits || 0) + (s.lockMisses || 0);
+      stats[p.id] = { wpm: 0, acc: taps ? Math.round((100 * s.lockHits) / taps) : 0, best: s.bestStreak, words: p.kills, perfects: s.perfects || 0, sent: s.sent || 0, taps };
+    }
+    if (room.options.awards) {
+      const of = (v, one, many = `${one}s`) => `${v} ${v === 1 ? one : many}`;
+      give('locks', 'MASTER THIEF', 'Most locks opened', (p) => p.kills, (v) => of(v, 'lock'), 1, 0);
+      give('eye', 'PERFECTIONIST', 'Most perfect picks', (p) => stats[p.id].perfects, (v) => `${v} perfect`, 1, 0);
+      give('hands', 'STEADY HANDS', 'Fewest slips', (p) => (stats[p.id].taps >= 15 ? stats[p.id].acc : 0), (v) => `${v}% on the bar`, 1, 0);
+      give('combo', 'SMOOTH OPERATOR', 'Longest run without a slip', (p) => p.stats.bestStreak, (v) => `${v} in a row`, 5, 0);
+      give('sabotage', 'SABOTEUR', 'Most sabotages thrown', (p) => stats[p.id].sent, (v) => of(v, 'hit'), 1, 0);
+      give('first', 'FIRST THROUGH THE DOOR', 'First to open a lock', (p) => p.stats.firsts, (v) => of(v, 'time'), 1, 0);
+    }
+    return { stats, awards };
+  }
   if (room.options.awards && !room.solo) {
     give('speed', 'SPEED DEMON', 'Fastest typing', (p) => stats[p.id].wpm, (v) => `${v} WPM`, 1, 3);
     give('sharp', 'SHARPSHOOTER', 'Fewest typos', (p) => stats[p.id].acc, (v) => `${v}% accuracy`, 1, 5);
@@ -885,6 +924,7 @@ function backToLobby(room) {
   room.draw = null;
   room.brawl = null;
   room.arty = null;
+  room.heist = null;
   room.winner = null;
   room.ko = false;
   room.effects = [{}, {}];
@@ -917,6 +957,10 @@ function tick(room) {
   }
   if (isArty(room)) {
     artyTick(room, now);
+    return;
+  }
+  if (room.mode === 'heist') {
+    heistTick(room, now);
     return;
   }
   const cfg = room.rounds[room.round];
@@ -1108,7 +1152,7 @@ function boost(room, player, w) {
 function sendCharge(room, player) {
   if (!player.socketId) return;
   io.to(player.socketId).emit('skill:charge', {
-    on: room.options.skills && !['draw', 'brawl', 'artillery', 'castle'].includes(room.mode), charge: player.charge, max: SKILL_WORDS, boost: player.empower ? player.empower.left : 0,
+    on: room.options.skills && !WORDLESS.includes(room.mode), charge: player.charge, max: SKILL_WORDS, boost: player.empower ? player.empower.left : 0,
   });
 }
 
@@ -1920,6 +1964,64 @@ function syncBrawl(room) {
   }
 }
 
+// ---- Lockpick --------------------------------------------------------------
+// Everyone picks locks at once, each on their own phone: see heist.js. A phone plays its own lock without
+// waiting for us and tells us every tap; the big screen hears about them every tick, and every screen gets
+// everyone's gold a little less often.
+function beginHeist(room, now, cfg) {
+  const o = room.options;
+  room.heist = HEIST.createHeist({
+    now, duration: cfg.duration, seed: crypto.randomInt(2 ** 31), tier: cfg.tier, mult: cfg.multiplier, level: o.level, sab: o.skills, perks: o.perks,
+  });
+  room.heistBoardAt = 0;
+  for (const p of room.players.values()) {
+    p.heistFrom = { kills: p.kills, stats: { ...p.stats } }; // what they came into this vault with
+    HEIST.addHero(room.heist, p, now);
+  }
+  setPhase(room, 'playing', cfg.duration, () => endRound(room));
+}
+
+function heistTick(room, now) {
+  const H = room.heist;
+  if (!H || room.state !== 'playing') return;
+  for (const p of room.players.values()) HEIST.setHere(H, p.id, p.connected);
+  flushHeist(room);
+  if (now < room.heistBoardAt) return;
+  const board = HEIST.takeBoard(H);
+  if (!board) return;
+  room.heistBoardAt = now + HEIST_BOARD_MS;
+  syncHeist(room);
+  io.to(channel(room)).emit('heist:board', board);
+}
+
+function flushHeist(room) {
+  const up = room.hostSocketId && HEIST.takeUpdates(room.heist);
+  if (up) io.to(room.hostSocketId).emit('heist:up', up);
+}
+
+// The vault's numbers onto the heroes: gold, locks opened (kills), and the awards' stats.
+function syncHeist(room) {
+  for (const p of room.players.values()) {
+    const h = room.heist.heroes.get(p.id);
+    if (!h || !p.heistFrom) continue;
+    const { S } = h;
+    const was = p.heistFrom.stats;
+    p.score = HEIST.scoreOf(h);
+    p.roundScores[room.round] = S.gold;
+    p.kills = p.heistFrom.kills + S.opened;
+    Object.assign(p.stats, {
+      lockHits: (was.lockHits || 0) + S.hits, lockMisses: (was.lockMisses || 0) + S.misses, perfects: (was.perfects || 0) + S.perfects,
+      sent: (was.sent || 0) + S.sent, bestStreak: Math.max(was.bestStreak || 0, S.best),
+    });
+  }
+}
+
+function endHeist(room) {
+  flushHeist(room);
+  syncHeist(room);
+  room.heist = null;
+}
+
 // ---- Team battle (duel) ----------------------------------------------------
 // Two armies face off. Each team has a few attack words; typing one launches it across the field at the
 // other team, carrying its word. The other team can type an incoming word to block it before it lands.
@@ -2151,7 +2253,7 @@ io.on('connection', (socket) => {
   socket.on('host:mode', (data) => {
     const { room, isHost } = ctx();
     if (!isHost || room.state !== 'lobby') return;
-    room.mode = ['teams', 'royale', 'draw', 'brawl', 'artillery', 'castle'].includes(data?.mode) ? data.mode : 'ffa';
+    room.mode = MODES.includes(data?.mode) ? data.mode : 'ffa';
     room.rounds = roundsFor(room);
     broadcastState(room);
   });
@@ -2228,6 +2330,7 @@ io.on('connection', (socket) => {
     broadcastPlayers(room);
     checkRoyaleEnd(room);
     if (room.brawl) BRAWL.removeHero(room.brawl, p.id);
+    if (room.heist) HEIST.removeHero(room.heist, p.id);
     if (room.arty) {
       const wasUp = room.arty.active === p.id && room.arty.phase === 'aim';
       ARTY.removeHero(room.arty, p.id);
@@ -2295,6 +2398,10 @@ io.on('connection', (socket) => {
     room.players.set(p.id, p);
     attachPlayer(room, p);
     if (room.brawl && room.state === 'playing') BRAWL.addHero(room.brawl, p, Date.now());
+    if (room.heist && room.state === 'playing') {
+      p.heistFrom = { kills: 0, stats: { ...p.stats } };
+      HEIST.addHero(room.heist, p, Date.now());
+    }
     if (room.arty && room.state === 'playing') {
       ARTY.addHero(room.arty, p, p.team);
       syncArty(room);
@@ -2360,7 +2467,7 @@ io.on('connection', (socket) => {
 
   socket.on('player:claim', (data, cb) => {
     const { room, player } = ctx();
-    if (!player || room.state !== 'playing' || room.ko || ['draw', 'brawl', 'artillery', 'castle'].includes(room.mode)) return reply(cb, { ok: false, reason: 'not-playing' });
+    if (!player || room.state !== 'playing' || room.ko || WORDLESS.includes(room.mode)) return reply(cb, { ok: false, reason: 'not-playing' });
     // Battle royale: only your own words, and only while you're still in.
     const f = fieldOf(room, player);
     if (!f || player.out) return reply(cb, { ok: false, reason: 'not-playing' });
@@ -2419,7 +2526,7 @@ io.on('connection', (socket) => {
 
   socket.on('player:skill', (_data, cb) => {
     const { room, player } = ctx();
-    const live = player && room.options.skills && !['draw', 'brawl', 'artillery', 'castle'].includes(room.mode) && room.state === 'playing' && !room.ko && !(room.boss && room.boss.down)
+    const live = player && room.options.skills && !WORDLESS.includes(room.mode) && room.state === 'playing' && !room.ko && !(room.boss && room.boss.down)
       && fieldOf(room, player) && !player.out;
     if (!live) return reply(cb, { ok: false, reason: 'not-now' });
     if (player.charge < SKILL_WORDS) return reply(cb, { ok: false, reason: 'charging' });
@@ -2552,6 +2659,20 @@ io.on('connection', (socket) => {
     if (!player || !room.brawl || room.state !== 'playing') return reply(cb, { ok: false, reason: 'not-now' });
     const ok = BRAWL.useSkill(room.brawl, player.id, Date.now());
     reply(cb, { ok, reason: ok ? null : 'charging' });
+  });
+
+  // Lockpick ---------------------------------------------------------------
+  // Something a hero did to their lock: { n, k: 'pick' | 'rush' | 'calm' | 'sab', t: when }. The reply is
+  // their lock as the server has it, which the phone takes over if it's heard nothing newer.
+  socket.on('heist:act', (data, cb) => {
+    const { room, player } = ctx();
+    if (!player || !room.heist || room.state !== 'playing') return reply(cb, { ok: false });
+    const out = HEIST.act(room.heist, player.id, data, Date.now());
+    if (!out) return reply(cb, { ok: false });
+    if (out.res.first) player.stats.firsts = (player.stats.firsts || 0) + 1;
+    reply(cb, { ok: true, n: data.n, S: out.S, res: out.res, to: out.hit ? out.hit.to : null });
+    const victim = out.hit && room.players.get(out.hit.to);
+    if (victim && victim.socketId) io.to(victim.socketId).emit('heist:hex', out.hit);
   });
 
   // Draw battle ----------------------------------------------------------

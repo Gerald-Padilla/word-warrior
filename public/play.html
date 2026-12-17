@@ -395,10 +395,34 @@
     .d-guess.done .px-input { box-shadow: inset 0 0 0 var(--b) #8be36b; }
     .d-guess.shake { animation: oops 0.35s steps(3); }
 
+    /* Lockpick: your lock, with RUSH under one thumb and PICK under the other */
+    #scrHeist { padding: 0; gap: 0; overflow: hidden; }
+    .h-line { display: flex; justify-content: space-between; gap: 8px; padding: 6px 10px; font-size: 8px; background: var(--panel); color: var(--cream); box-shadow: 0 3px 0 var(--ink); z-index: 2; white-space: nowrap; }
+    .h-line b { font-weight: normal; color: var(--gold); }
+    .h-line span { overflow: hidden; text-overflow: ellipsis; }
+    #hRival { color: #7fd4ff; text-align: right; }
+    .h-field { cursor: pointer; }
+    .h-field .emotes { position: absolute; left: 0; right: 0; bottom: 12px; z-index: 4; }
+    .h-combo { position: absolute; right: 10px; bottom: 10px; font-size: 9px; color: var(--gold); text-align: right; line-height: 1.7; pointer-events: none; text-shadow: 2px 2px 0 var(--ink); z-index: 3; }
+    .h-combo b { display: block; font-weight: normal; font-size: 18px; }
+    .h-fx { position: absolute; left: 8px; right: 8px; top: 8px; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; pointer-events: none; z-index: 3; }
+    .h-fx span { display: flex; align-items: center; gap: 6px; padding: 5px 8px; font-size: 8px; line-height: 1.4; background: var(--ink); box-shadow: 0 0 0 2px currentColor; }
+    .h-fx img, .h-sab img { width: 20px; height: 20px; image-rendering: pixelated; flex: none; }
+    .h-pad { display: grid; grid-template-columns: 1fr 1.5fr; gap: 8px; padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); background: var(--panel); box-shadow: 0 -3px 0 var(--ink); z-index: 2; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    .h-pad button { font: inherit; border: 0; cursor: pointer; touch-action: none; color: var(--cream); }
+    .h-pad button small { display: block; margin-top: 6px; font-size: 7px; opacity: 0.8; }
+    .h-pad .h-sab { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; padding: 6px 10px; font-size: 9px; line-height: 1.5; color: var(--muted); background: var(--ink); }
+    .h-pad .h-sab.ready { color: var(--ink); background: #7fd4ff; box-shadow: inset 0 0 0 3px #dff3ff; animation: ready 0.8s steps(2) infinite; }
+    .h-pad .h-rush { padding: 22px 4px; font-size: 13px; background: #8a3a1c; box-shadow: inset 0 -5px 0 rgba(0, 0, 0, 0.3), inset 0 3px 0 rgba(255, 255, 255, 0.2); }
+    .h-pad .h-rush.on { background: #ff7b4a; color: var(--ink); box-shadow: inset 0 5px 0 rgba(0, 0, 0, 0.3); }
+    .h-pad .h-pick { padding: 22px 4px; font-size: 20px; background: var(--gold); color: var(--ink); box-shadow: inset 0 -6px 0 var(--gold-dark), inset 0 4px 0 var(--gold-light); }
+    .h-pad .h-pick.on { box-shadow: inset 0 6px 0 var(--gold-dark); }
+    .h-pad .h-pick.jam { background: #7a2c2c; color: #ffd8d4; box-shadow: inset 0 -6px 0 rgba(0, 0, 0, 0.35); }
+
     /* Landscape: phones on their side and PC windows use the whole width. (Kept last so it wins.) */
     @media (orientation: landscape) {
       #app { max-width: none; }
-      .screen:not(#scrGame):not(#scrBrawl):not(#scrArty) { width: 100%; max-width: 1100px; margin: 0 auto; }
+      .screen:not(#scrGame):not(#scrBrawl):not(#scrArty):not(#scrHeist) { width: 100%; max-width: 1100px; margin: 0 auto; }
       #scrJoin, #scrLobby { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); column-gap: 18px; align-content: start; }
       #scrJoin > *, #scrLobby > * { grid-column: 1; }
       #scrJoin > #heroBox { grid-column: 2; grid-row: 1 / span 8; align-self: start; }
@@ -439,6 +463,17 @@
       #scrArty .ap-btn.jump { font-size: 7px; }
       #scrArty .ap-row:not(.move) { grid-template-columns: 1fr 1fr 1.3fr 1fr 0.8fr; }
       #scrArty .ap-row:not(.move) .ap-btn { font-size: 8px; padding: 12px 1px; }
+    }
+    /* Lockpick on its side: the lock in the middle, a thumb either side of it. */
+    @media (orientation: landscape) {
+      #scrHeist { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(0, 2.4fr) minmax(130px, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
+      #scrHeist .topbar, #scrHeist .h-line { grid-column: 1 / -1; }
+      #scrHeist .topbar { padding: 5px 10px; }
+      #scrHeist .h-field { grid-column: 2; grid-row: 3; }
+      #scrHeist .h-pad { display: contents; }
+      #scrHeist .h-rush { grid-column: 1; grid-row: 3; margin: 10px; align-self: stretch; }
+      #scrHeist .h-pick { grid-column: 3; grid-row: 3; margin: 10px 10px 92px; }
+      #scrHeist .h-sab { grid-column: 3; grid-row: 3; align-self: end; margin: 10px; min-height: 72px; flex-wrap: wrap; font-size: 8px; z-index: 2; touch-action: none; border: 0; }
     }
     /* Draw battle on its side: the board on the left as big as the height allows, everything else beside it. */
     @media (orientation: landscape) {
@@ -725,6 +760,28 @@
       </div>
     </section>
 
+    <section id="scrHeist" class="screen hidden">
+      <div class="topbar">
+        <div class="r" id="hVault">VAULT 1/3</div>
+        <div class="t" id="hTime">1:00</div>
+        <div class="s"><b id="hScore">0</b> · <span id="hRank">#1</span></div>
+      </div>
+      <div class="h-line"><span id="hLock">LOCK 1</span><span id="hRival"></span></div>
+      <div class="b-field h-field" id="hField">
+        <canvas id="hCanvas"></canvas>
+        <div class="h-fx" id="hFx"></div>
+        <div class="h-combo hidden" id="hCombo"></div>
+        <div class="b-over hidden" id="hOver"><div class="o1" id="hO1"></div><div class="o2" id="hO2"></div><div class="o3" id="hO3"></div></div>
+        <div class="emotes hidden" id="emoteHeist"></div>
+        <div class="toast" id="hToast"></div>
+      </div>
+      <div class="h-pad" id="hPad">
+        <button class="h-sab" id="hSab" type="button"></button>
+        <button class="h-rush" id="hRush" type="button">RUSH<small id="hRushKey">HOLD</small></button>
+        <button class="h-pick" id="hPick" type="button">PICK!<small id="hPickKey">ON THE GOLD</small></button>
+      </div>
+    </section>
+
     <section id="scrFinal" class="screen final hidden">
       <h1 class="logo sm" id="fTitle">VICTORY!</h1>
       <div class="fsub hidden" id="fSub"></div>
@@ -766,6 +823,8 @@
   <script src="/js/brawl.js"></script>
   <script src="/js/arty-rules.js"></script>
   <script src="/js/artillery.js"></script>
+  <script src="/js/lock-rules.js"></script>
+  <script src="/js/heist.js"></script>
   <script src="/js/play.js"></script>
 </body>
 </html>
