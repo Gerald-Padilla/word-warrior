@@ -1,6 +1,6 @@
 // Lockpick: the rules both the server and the screens use. Everyone picks locks at the same time, each on
-// their own vault. A pick runs round the lock; tap while it's over the gold bar to set a pin, and once
-// every pin is set the lock opens and a harder one takes its place. A blue bar hands you a sabotage to
+// their own vault. A pick runs round the lock; tap while it's over the gold bar to set a pin (and the pick
+// turns round), and once every pin is set the lock opens and a harder one takes its place. A blue bar hands you a sabotage to
 // throw at a rival. In the code the mode is called "heist".
 //
 // A hero's lock (S) is plain data that only changes through act() and hex(), each at a given moment
@@ -85,20 +85,19 @@
   const METALS = ['IRON', 'COPPER', 'BRONZE', 'SILVER', 'GOLD', 'RUBY', 'OBSIDIAN'];
 
   // Lock n of a vault (R: { seed, tier, level, mult, sab, start }). Harder locks are faster with narrower
-  // bars and more pins; a TWIST lock turns the pick round after every pin, a DRIFT lock's bars slide about.
+  // bars and more pins; a DRIFT lock's bars slide about. On every lock the pick turns round after each pin.
   function lockOf(R, n) {
     const d = Math.min(HARDEST, R.tier + n);
     const lv = LEVELS[R.level] || LEVELS.normal;
-    const twist = d >= 2 && roll(R.seed, n, 90, 0) < 0.45;
     const drift = d >= 4 && roll(R.seed, n, 90, 1) < 0.42;
     return {
-      d, twist, drift,
+      d, drift,
       pins: 3 + Math.min(3, Math.floor(d / 3)),
       speed: (135 + 13 * d) * lv.speed, // degrees a second
       half: (19 - 0.85 * d) * lv.width, // half a gold bar, in degrees
       dir: roll(R.seed, n, 90, 2) < 0.5 ? 1 : -1,
       metal: Math.min(METALS.length - 1, Math.floor(d / 2)),
-      kind: twist && drift ? 'MASTER' : twist ? 'TWIST' : drift ? 'DRIFT' : 'PLAIN',
+      kind: drift ? 'DRIFT' : 'PLAIN',
     };
   }
   const blueHalf = (lock) => Math.max(6, lock.half * 0.7);
@@ -206,8 +205,8 @@
         S.pin = 0;
         S.hold = t + OPEN_MS;
         S.dir = lockOf(R, S.n).dir;
-      } else if (lock.twist) {
-        S.dir = -S.dir;
+      } else {
+        S.dir = -S.dir; // every pin turns the pick round
       }
       setBars(S, R, lockOf(R, S.n));
       S.gold += pts;

@@ -599,16 +599,20 @@ A timing race with no typing, like the lock-picking mini-games in other games bu
 and everyone playing at once. Pick **LOCKPICK** in the host lobby (one hero is enough to try it). Every hero
 gets their own lock on their phone, and the big screen shows every lock live.
 
-- **Pick.** A pick runs round your lock. Tap **PICK** (or the lock itself; on a PC, Space or Enter) while it's
-  over the **gold bar** to set a pin. The bright middle of the bar is a **PERFECT**: double gold. Set every
-  pin and the lock opens; a harder one swings in.
+- **Pick.** A pick runs round your lock. Tap **PICK** (or the lock itself; on a PC, left click anywhere, or
+  Space) while its point is over the **gold bar** to set a pin. The bright middle of the bar is a **PERFECT**:
+  double gold. Every pin you set **turns the pick round** the other way. Set every pin and the lock opens; a
+  harder one swings in.
+- **The pick** is drawn sharp, at the screen's full resolution over the pixel lock: a thin needle with a
+  hairline down the middle that ends in a point at the track's outer edge, so you can see exactly where it is.
 - **Slip.** Tap anywhere else and your pick **jams**: for about a second you can't pick and it crawls, and
   your combo is gone. A tap a hair late still counts, since screens and fingers lag a little.
-- **Rush.** Hold **RUSH** (PC: Shift) and the pick spins 1.8 times as fast. Great on a long way round,
+- **Rush.** Hold **RUSH** (PC: hold the right mouse button anywhere, or Shift) and the pick spins 1.8 times
+  as fast. On a PC you can keep the right button down and left click to pick. Great on a long way round,
   risky near the bar.
 - **Harder locks.** Each lock is faster, with narrower bars and more pins (3 to 6), and the metal changes
-  from iron through copper, bronze, silver, gold and ruby to obsidian. **TWIST** locks turn the pick round
-  after every pin, **DRIFT** locks slide their bars about, and **MASTER** locks do both.
+  from iron through copper, bronze, silver, gold and ruby to obsidian. The harder ones can be
+  **DRIFT** locks, whose bars slide about.
 - **Sabotage.** Now and then a **blue bar** sits on the way to the gold. Hit it (it doesn't count as a pin)
   and you get a sabotage to throw, up to two at a time. Tap the sabotage button (PC: S) and it hits **the
   rival just ahead of you** on the leaderboard (or the next one up if they've just been hit, or the one

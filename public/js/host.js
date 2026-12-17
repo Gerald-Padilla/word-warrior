@@ -972,12 +972,12 @@
     box.innerHTML = '';
     const castle = mode === 'castle';
     const tips = mode === 'heist' ? [
-      ['PICK', 'Tap as the pick crosses the GOLD bar. Bright middle: PERFECT, double gold (PC: Space)'],
+      ['PICK', 'Tap as the pick crosses the GOLD bar. Bright middle: PERFECT, double gold (PC: left click)'],
       ['OPEN', 'Set every pin to open it. First one through gets extra gold'],
       ['SLIP', 'Miss and your pick jams for a moment, and your combo is gone'],
-      ['RUSH', 'Hold RUSH to spin the pick nearly twice as fast (PC: Shift)'],
+      ['RUSH', 'Hold RUSH to spin the pick nearly twice as fast (PC: hold right click)'],
       options.skills ? ['SABOTAGE', 'Hit a BLUE bar to get one, then throw it at the rival just ahead (PC: S)'] : ['BLUE BARS', 'A little extra gold, if you can hit one on the way'],
-      ['LOCKS', 'TWIST turns the pick round after every pin. DRIFT slides the bars'],
+      ['TURN', 'Every pin turns the pick round the other way. DRIFT locks slide the bars'],
     ] : artyMode() ? [
       castle ? ['BUILD', `First, ${AR.CASTLE.per} blocks each: tap your side of the field to drop one, then DONE`] : null,
       artyFfaOn() ? ['MOVE', 'Walk and JUMP. Trampolines throw you up onto a perch; walk into a portal to come out of its twin']

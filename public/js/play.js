@@ -1937,11 +1937,11 @@
     const shots = AR.SHOTS[mine.cls] || AR.SHOTS.knight;
     const mount = AR.MOUNTS[mine.pet] || AR.MOUNTS[0];
     const rows = heistOn() ? [
-      ['PICK', `The pick runs round your lock. ${pcControls ? 'Press Space (or click)' : 'Tap PICK (or the lock)'} while it's over the GOLD bar to set a pin. The bright middle of the bar is a PERFECT: double gold.`],
+      ['PICK', `The pick runs round your lock. ${pcControls ? 'Left click (or press Space)' : 'Tap PICK (or the lock)'} while it's over the GOLD bar to set a pin. The bright middle of the bar is a PERFECT: double gold.`],
       ['OPEN', 'Set every pin and the lock opens: bonus gold, and a harder lock swings in. First in the room to open one gets extra.'],
       ['SLIP', `Miss the bar and your pick jams for ${LR.JAM_MS / 1000} seconds, and your combo is gone. Pins in a row without a slip pay more and more.`],
-      ['RUSH', `${pcControls ? 'Hold Shift' : 'Hold RUSH'} to spin the pick nearly twice as fast. Great on a long way round, risky near the bar.`],
-      ['LOCKS', 'TWIST locks turn your pick round after every pin. DRIFT locks slide their bars about. MASTER locks do both.'],
+      ['RUSH', `${pcControls ? 'Hold the right mouse button (or Shift)' : 'Hold RUSH'} to spin the pick nearly twice as fast. Great on a long way round, risky near the bar.`],
+      ['TURN', 'Every pin you set turns the pick round the other way. DRIFT locks slide their bars about too.'],
       options.skills ? ['SABOTAGE', `Hit a BLUE bar to get one (you can carry ${LR.HOLD_MAX}). ${pcControls ? 'Press S' : 'Tap the sabotage button'} to throw it at whoever's just ahead of you, or right behind you if you're winning.`] : ['BLUE BARS', 'Worth a little extra gold, if you can hit one on the way.'],
       ...(options.skills ? LR.SABOTAGE_KEYS.map((k) => [LR.SABOTAGES[k].name, `${LR.SABOTAGES[k].ms / 1000} seconds: ${LR.SABOTAGES[k].text}.`]) : []),
       ['WIN', rounds.length === 1 ? 'Most gold when the time runs out wins!' : `${rounds.length} vaults: copper, silver (gold x2), then gold (x3). Most gold at the end wins!`],
@@ -2458,30 +2458,71 @@
     Sfx.play('shoot');
     hPlay.act('sab', e);
   }
+  // Fingers (and pens) press the buttons. A mouse is handled below instead, so leave its presses alone.
   const pressed = (btn, fn) => btn.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
     e.preventDefault();
     Sfx.unlock();
     if (lockLive()) fn(e);
   });
-  pressed($('#hField'), (e) => hPlay.act('pick', e));
-  pressed($('#hPick'), (e) => {
+  const pickNow = (e) => {
     $('#hPick').classList.add('on');
     hPlay.act('pick', e);
-  });
+  };
+  const rushNow = (e) => {
+    $('#hRush').classList.add('on');
+    hPlay.rush(true, e);
+  };
+  pressed($('#hField'), (e) => hPlay.act('pick', e));
+  pressed($('#hPick'), pickNow);
   pressed($('#hSab'), throwSabotage);
   pressed($('#hRush'), (e) => {
     try { $('#hRush').setPointerCapture(e.pointerId); } catch (err) { /* the finger's already gone */ }
-    hPlay.rush(true, e);
-    $('#hRush').classList.add('on');
+    rushNow(e);
   });
   const calm = (e) => {
     $('#hRush').classList.remove('on');
     hPlay.rush(false, e);
   };
-  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) $('#hRush').addEventListener(ev, calm);
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) $('#hRush').addEventListener(ev, (e) => { if (e.pointerType !== 'mouse') calm(e); });
   for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) $('#hPick').addEventListener(ev, () => $('#hPick').classList.remove('on'));
   window.addEventListener('blur', () => calm());
-  // Keys: Space or Enter picks, Shift rushes, S throws.
+
+  // A mouse, anywhere on the lock screen: the left button picks, the right one (held) rushes. These are
+  // mouse events, not pointer events, because a mouse only sends a pointerdown for the first button held
+  // down, and you'll want to keep the right one down while you click the left. The left button on RUSH, or
+  // on the sabotage and emote buttons, does what they say.
+  let mouseRush = 0; // the buttons holding RUSH down (2: right, 1: left on the RUSH button)
+  $('#scrHeist').addEventListener('mousedown', (e) => {
+    if (!lockLive() || e.target.closest('.emotes')) return;
+    e.preventDefault();
+    Sfx.unlock();
+    if (e.button === 2 || (e.button === 0 && e.target.closest('#hRush'))) {
+      mouseRush |= e.button === 2 ? 2 : 1;
+      rushNow(e);
+    } else if (e.button === 0) {
+      if (e.target.closest('#hSab')) throwSabotage(e);
+      else pickNow(e);
+    }
+  });
+  const mouseUp = (e) => {
+    if (e.button === 0) $('#hPick').classList.remove('on');
+    const was = mouseRush;
+    if (e.button === 2) mouseRush &= ~2;
+    if (e.button === 0) mouseRush &= ~1;
+    if (was && !mouseRush) calm(e);
+  };
+  window.addEventListener('mouseup', mouseUp);
+  // (A button let go outside the window never says so: notice it's up the next time the mouse moves.)
+  window.addEventListener('mousemove', (e) => {
+    if (!mouseRush) return;
+    const held = ((e.buttons & 2) ? 2 : 0) | ((e.buttons & 1) ? 1 : 0);
+    if (held & mouseRush) return;
+    mouseRush = 0;
+    calm(e);
+  });
+  $('#scrHeist').addEventListener('contextmenu', (e) => { if (heistOn()) e.preventDefault(); });
+  // Keys too: Space or Enter picks, Shift rushes, S throws.
   window.addEventListener('keydown', (e) => {
     if (!lockLive() || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.code === 'Space' || e.code === 'Enter') {
@@ -2540,7 +2581,7 @@
     else $('#hLock').textContent = r.title;
     $('#hRival').textContent = rival;
     $('#hPick').classList.toggle('jam', jam);
-    $('#hPickKey').textContent = jam ? 'JAMMED!' : pcControls ? 'SPACE' : 'ON THE GOLD';
+    $('#hPickKey').textContent = jam ? 'JAMMED!' : pcControls ? 'LEFT CLICK' : 'ON THE GOLD';
 
     const box = $('#hFx');
     box.innerHTML = '';
@@ -2567,7 +2608,7 @@
     // Over the lock: the countdown, GO, or how you stand between vaults.
     let lines = null;
     if (st === 'countdown') {
-      const how = pcControls ? 'Space: pick when it crosses the GOLD bar. Hold Shift: rush.' : 'Tap PICK when it crosses the GOLD bar. Hold RUSH to go faster.';
+      const how = pcControls ? 'Left click when the pick crosses the GOLD bar. Hold right click to rush.' : 'Tap PICK when it crosses the GOLD bar. Hold RUSH to go faster.';
       lines = [rounds.length === 1 ? 'LOCKPICK' : `VAULT ${state.round + 1}: ${r.name}${r.multiplier > 1 ? ` · GOLD x${r.multiplier}` : ''}`, secs > 3 ? 'READY?' : String(Math.max(1, secs)),
         `${how}${options.skills ? ' BLUE bars give you a sabotage.' : ''} Miss, and you jam!`];
     } else if (fight) lines = ['', 'PICK!', ''];
@@ -2578,7 +2619,7 @@
     $('#hOver').classList.toggle('hidden', !lines);
     if (lines) lines.forEach((text, i) => { $(`#hO${i + 1}`).textContent = text; });
   }
-  if (pcControls) $('#hRushKey').textContent = 'HOLD SHIFT';
+  if (pcControls) $('#hRushKey').textContent = 'HOLD RIGHT CLICK';
 
   $('#btnTeam').onclick = () => {
     switchingTo = 1 - myTeam();

@@ -27,7 +27,6 @@
     gold: '#ffc21f', goldCore: '#fff8c4', goldEdge: '#b97f10', rust: '#b4552a', rustCore: '#ffa56a', rustEdge: '#6f2f17',
     blue: '#3d9bff', blueCore: '#c4e6ff', blueEdge: '#1d5aa8',
     trail1: '#2c2249', trail2: '#3d3063', trail3: '#564683', hot1: '#4a2430', hot2: '#8a3a2a', hot3: '#d8662c',
-    pick: '#fff4dc', pickLow: '#c9b896', jam: '#ff5a4d', jamLow: '#a3271f', flip: '#4de1d0', flipLow: '#1f8f84',
     pinOff: '#150f20', pinRim: '#2c2340', pinOn: '#8be36b', pinShine: '#dfffd0', pinNow: '#ffd23f',
     smoke1: '#6d6780', smoke2: '#8d879e', smoke3: '#a9a3b8',
   }).map(([k, v]) => [k, rgba(v)]));
@@ -201,7 +200,7 @@
         let rim = KEEP; // the same slice at the track's edge
         if (trail) {
           const behind = turn(a, g) * way;
-          if (behind > 0 && behind < trail) {
+          if (behind > 2.5 && behind < trail) {
             const k = behind / trail;
             c = S.rush ? (k < 0.3 ? C.hot3 : k < 0.62 ? C.hot2 : C.hot1) : k < 0.3 ? C.trail3 : k < 0.62 ? C.trail2 : C.trail1;
             rim = c;
@@ -259,22 +258,10 @@
         else dot(cx, cy, Rr * 0.04, C.pinOff);
       }
 
-      // The keyhole, and the pick in it: a thin shaft with a fat tip over the track.
+      // The keyhole. The pick in it is drawn over the picture, sharp (see drawPick).
       dot(mid, mid - Rr * 0.02, Rr * 0.115, C.ink);
-      const th = (a * Math.PI) / 180;
-      const sx = Math.sin(th);
-      const sy = -Math.cos(th);
-      const hi = jam ? C.jam : flip ? C.flip : C.pick;
-      const lo = jam ? C.jamLow : flip ? C.flipLow : C.pickLow;
-      const w = Math.max(0.7, N * 0.0085);
-      for (const pass of [0, 1]) {
-        for (let r = Rr * 0.02; r <= Rr * (RIM - 0.1); r += Math.max(0.6, w * 0.7)) {
-          const q = r / Rr;
-          const wide = q > TRACK_IN ? w * 2.1 : w * 1.15;
-          dot(mid + sx * r, mid + sy * r, pass ? wide : wide + Math.max(1, N * 0.011), pass ? (q > TRACK_IN ? hi : lo) : C.ink);
-        }
-      }
-      dot(mid, mid, Rr * 0.06, hi);
+      this.a = a;
+      this.tone = jam ? 'jam' : flip ? 'flip' : 'pick';
       this.g.putImageData(this.img, 0, 0);
       return this.canvas;
     }
@@ -301,7 +288,73 @@
       z = 0.4 + 0.6 * (1 - (1 - u) ** 3) + Math.sin(u * Math.PI) * 0.08;
     }
     const s = Math.round(N * k * z);
-    ctx.drawImage(img, Math.round(x + (size - s) / 2), Math.round(y + (size - s) / 2), s, s);
+    const left0 = Math.round(x + (size - s) / 2);
+    const top0 = Math.round(y + (size - s) / 2);
+    ctx.drawImage(img, left0, top0, s, s);
+    drawPick(ctx, left0 + s / 2, top0 + s / 2, s / 2, pic.a, pic.tone);
+  }
+
+  // The pick, drawn at the screen's own resolution over the pixel lock so you can see exactly where it
+  // points: a thin shaft out of the keyhole, then a needle that narrows to a sharp point at the track's
+  // outer edge. rad: the lock's radius on screen.
+  const PICK_TONES = { pick: ['#fff4dc', '#c9b896'], jam: ['#ff5a4d', '#a3271f'], flip: ['#4de1d0', '#1f8f84'] };
+  function drawPick(ctx, cx, cy, rad, deg, tone) {
+    const [hi, lo] = PICK_TONES[tone] || PICK_TONES.pick;
+    const th = (deg * Math.PI) / 180;
+    const ux = Math.sin(th); // along the pick
+    const uy = -Math.cos(th);
+    const at = (r, side = 0) => [cx + ux * r - uy * side, cy + uy * r + ux * side];
+    const shaft = Math.max(1.2, rad * 0.018); // half its width
+    const base = Math.max(1.6, rad * 0.026); // the needle's, where it leaves the shaft
+    const edge = Math.max(1, rad * 0.012); // the dark outline
+    const r0 = rad * (TRACK_IN - 0.05);
+    const tip = rad * TRACK_OUT;
+    const needle = () => {
+      ctx.beginPath();
+      ctx.moveTo(...at(rad * 0.05, -shaft));
+      ctx.lineTo(...at(r0, -shaft));
+      ctx.lineTo(...at(r0 + rad * 0.03, -base));
+      ctx.lineTo(...at(tip, 0));
+      ctx.lineTo(...at(r0 + rad * 0.03, base));
+      ctx.lineTo(...at(r0, shaft));
+      ctx.lineTo(...at(rad * 0.05, shaft));
+      ctx.closePath();
+    };
+    ctx.save();
+    ctx.lineJoin = 'miter';
+    ctx.miterLimit = 12;
+    needle();
+    ctx.lineWidth = edge * 2;
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+    ctx.fillStyle = lo;
+    ctx.fill();
+    // The bright half, and a hairline down the middle to the point: that's where it's aiming.
+    ctx.beginPath();
+    ctx.moveTo(...at(rad * 0.05, 0));
+    ctx.lineTo(...at(rad * 0.05, -shaft));
+    ctx.lineTo(...at(r0, -shaft));
+    ctx.lineTo(...at(r0 + rad * 0.03, -base));
+    ctx.lineTo(...at(tip, 0));
+    ctx.closePath();
+    ctx.fillStyle = hi;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(...at(r0 * 0.5, 0));
+    ctx.lineTo(...at(tip, 0));
+    ctx.lineWidth = Math.max(1, rad * 0.007);
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    // The hub.
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad * 0.075, 0, Math.PI * 2);
+    ctx.fillStyle = INK;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad * 0.05, 0, Math.PI * 2);
+    ctx.fillStyle = hi;
+    ctx.fill();
+    ctx.restore();
   }
 
   // Text with a dark edge all round. Each piece is drawn once and kept, since most of it stays the same from
